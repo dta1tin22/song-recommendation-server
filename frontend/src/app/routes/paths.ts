@@ -3,4 +3,5 @@ export const PATHS = {
   login: "/login",
   signup: "/signup",
   search: "/search",
+  account: "/account",
 } as const;

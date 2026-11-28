@@ -16,10 +16,9 @@ type ActiveItem = (typeof NAV_ITEMS)[number]["id"];
 
 export interface TopBarProps {
   active?: ActiveItem;
-  onProfileClick?: () => void;
 }
 
-export function TopBar({ active = "search", onProfileClick }: TopBarProps) {
+export function TopBar({ active = "search" }: TopBarProps) {
   return (
     <header className="fixed top-0 left-0 right-0 z-50 w-full border-b border-border bg-background">
       <div className="mx-auto flex h-14 max-w-[920px] items-center justify-between px-4 sm:px-6">
@@ -58,14 +57,10 @@ export function TopBar({ active = "search", onProfileClick }: TopBarProps) {
 
           <div className="hidden h-4 w-px bg-border sm:block" />
 
-          <Button
-            type="button"
-            size="icon-sm"
-            aria-label="User Profile"
-            onClick={onProfileClick}
-            className="rounded-full"
-          >
-            <UserRound aria-hidden="true" className="size-4" />
+          <Button asChild size="icon-sm" className="rounded-full">
+            <Link to={PATHS.account} aria-label="User Account">
+              <UserRound aria-hidden="true" className="size-4" />
+            </Link>
           </Button>
         </div>
       </div>
