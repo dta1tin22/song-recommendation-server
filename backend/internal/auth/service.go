@@ -196,6 +196,16 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 		return nil, ErrInvalidCredentials
 	}
 
+	// The token pair is minted by the same code /login uses, so Google sessions
+	// are indistinguishable downstream.
+	return s.IssueSession(ctx, user, in.UserAgent, in.IPAddress)
+}
+
+// IssueSession mints the access + refresh token pair for an already
+// authenticated user. It is exported so the Google flow produces exactly the
+// same tokens as /login: same claims, same jti, same refresh-token policy. It
+// also clears the login throttle and stamps last_login_at.
+func (s *Service) IssueSession(ctx context.Context, user *User, userAgent, ipAddress string) (*Result, error) {
 	accessToken, expiresAt, err := s.generateToken(user)
 	if err != nil {
 		return nil, fmt.Errorf("generate token: %w", err)
@@ -204,7 +214,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 	// Issue the refresh token before clearing the lockout state. If the insert
 	// fails, the login fails and the account stays locked: fail closed rather than
 	// report success for a session that does not exist.
-	refreshToken, refreshExpiresAt, err := s.issueRefreshToken(ctx, user.ID, in.UserAgent, in.IPAddress)
+	refreshToken, refreshExpiresAt, err := s.issueRefreshToken(ctx, user.ID, userAgent, ipAddress)
 	if err != nil {
 		return nil, err
 	}
