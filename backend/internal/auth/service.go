@@ -172,11 +172,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 	// happens, against the *real* hash, so a 423 costs the same as a 401; using
 	// dummyHash here would make the locked path measurably cheaper.
 	if user.LockedUntil != nil && user.LockedUntil.After(time.Now()) {
-		_ = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(in.Password))
+		// Burn the same work as a real comparison. comparePassword falls back to
+		// the dummy hash for passwordless (Google-only) accounts, which have no
+		// real hash to compare against.
+		_ = s.comparePassword(user, in.Password)
 		return nil, ErrAccountLocked
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(in.Password)); err != nil {
+	if !s.comparePassword(user, in.Password) {
 		// The attempt that reaches the threshold is still reported as a plain
 		// credential failure: telling the client "you just got locked" would
 		// confirm the threshold was hit. The next attempt sees ErrAccountLocked.
@@ -389,6 +392,19 @@ func (s *Service) compareDummy(password string) {
 		return
 	}
 	_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
+}
+
+// comparePassword reports whether password matches the stored hash. A user
+// created through Google has no password hash: the comparison still burns the
+// same bcrypt work against dummyHash, so response timing cannot reveal that an
+// account is passwordless.
+func (s *Service) comparePassword(user *User, password string) bool {
+	if user.PasswordHash == "" {
+		s.compareDummy(password)
+		return false
+	}
+
+	return bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) == nil
 }
 
 func normalizeUsername(username string) string {
