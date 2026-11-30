@@ -3,7 +3,6 @@ package auth
 import (
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -46,9 +45,12 @@ type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// userResponse is an explicit view of a user. Building a dedicated struct (rather
+// UserResponse is an explicit view of a user. Building a dedicated struct (rather
 // than serializing User) guarantees a new database column can never leak.
-type userResponse struct {
+//
+// It is exported so alternative sign-in methods (the Google flow) return the
+// exact same user shape as /login.
+type UserResponse struct {
 	ID            int64     `json:"id"`
 	Username      string    `json:"username"`
 	Email         string    `json:"email"`
@@ -58,12 +60,14 @@ type userResponse struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-type loginResponse struct {
+// LoginResponse is the payload /login returns and every other sign-in method
+// must reproduce byte for byte.
+type LoginResponse struct {
 	Token            string       `json:"token"`
 	ExpiresAt        time.Time    `json:"expires_at"`
 	RefreshToken     string       `json:"refresh_token"`
 	RefreshExpiresAt time.Time    `json:"refresh_token_expires_at"`
-	User             userResponse `json:"user"`
+	User             UserResponse `json:"user"`
 }
 
 // refreshResponse deliberately omits the user: a refresh only rotates
@@ -76,8 +80,9 @@ type refreshResponse struct {
 	RefreshExpiresAt time.Time `json:"refresh_token_expires_at"`
 }
 
-func newUserResponse(user *User) userResponse {
-	return userResponse{
+// NewUserResponse converts a User into its wire shape.
+func NewUserResponse(user *User) UserResponse {
+	return UserResponse{
 		ID:            user.ID,
 		Username:      user.Username,
 		Email:         user.Email,
@@ -85,6 +90,19 @@ func newUserResponse(user *User) userResponse {
 		IsActive:      user.IsActive,
 		EmailVerified: user.EmailVerified,
 		CreatedAt:     user.CreatedAt,
+	}
+}
+
+// NewLoginResponse builds the full login payload from a minted session. Both
+// /login and the Google /exchange endpoint use it so a client cannot tell which
+// method produced the tokens.
+func NewLoginResponse(result *Result) LoginResponse {
+	return LoginResponse{
+		Token:            result.Token,
+		ExpiresAt:        result.ExpiresAt,
+		RefreshToken:     result.RefreshToken,
+		RefreshExpiresAt: result.RefreshExpiresAt,
+		User:             NewUserResponse(result.User),
 	}
 }
 
@@ -106,7 +124,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusCreated, newUserResponse(user))
+	httpx.WriteJSON(w, http.StatusCreated, NewUserResponse(user))
 }
 
 // Login handles POST /login.
@@ -128,13 +146,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, loginResponse{
-		Token:            result.Token,
-		ExpiresAt:        result.ExpiresAt,
-		RefreshToken:     result.RefreshToken,
-		RefreshExpiresAt: result.RefreshExpiresAt,
-		User:             newUserResponse(result.User),
-	})
+	httpx.WriteJSON(w, http.StatusOK, NewLoginResponse(result))
 }
 
 // Refresh handles POST /refresh. The presented refresh token is consumed and
@@ -178,16 +190,11 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
-// clientIP extracts the peer address for the refresh-token audit column. No
-// ProxyHeaders/RealIP middleware is mounted, so RemoteAddr is the real peer and
-// trusting X-Forwarded-For here would let clients forge the recorded address.
+// clientIP extracts the peer address for the refresh-token audit column. It
+// delegates to httpx so every feature records the same value the same way, and
+// so the "never trust proxy headers" rule has one definition.
 func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		// Unparseable address: record nothing rather than a misleading value.
-		return ""
-	}
-	return host
+	return httpx.ClientIP(r)
 }
 
 // writeAuthError maps domain errors onto HTTP status codes. Only truly
