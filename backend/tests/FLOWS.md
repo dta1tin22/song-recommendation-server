@@ -1,7 +1,7 @@
 # Backend Flows
 
-How the backend behaves for the three flows the frontend has to integrate with:
-**token refresh**, **account lockout**, and **API keys**.
+How the backend behaves for the four flows the frontend has to integrate with:
+**token refresh**, **account lockout**, **API keys**, and **Google sign-in**.
 
 This document is about observable behaviour — what the client sends, what comes back,
 and what the user should see. Implementation details live in the referenced files.
@@ -12,6 +12,7 @@ and what the user should see. Implementation details live in the referenced file
 | Lockout policy | `internal/auth/lockout.go` |
 | Refresh rotation | `internal/auth/refresh_repo.go` |
 | API keys | `internal/apikey/service.go`, `internal/apikey/policy.go` |
+| Google sign-in | `internal/oauth/service.go`, `internal/oauth/handler.go` |
 | HTTP contract | `contracts/openapi.yaml` |
 
 All defaults below are read from `.env` at startup. Every value is fail-fast: an
@@ -361,6 +362,10 @@ comparison against a dummy hash, and the locked path still costs one bcrypt
 comparison against the real hash. Response time therefore leaks neither existence
 nor lock state.
 
+Accounts created through Google have no password hash at all. They can never pass
+`/login`, and the attempt still costs one dummy bcrypt comparison, so a
+passwordless account is indistinguishable from a wrong password by timing.
+
 ---
 
 ## 3. API Key Flow
@@ -528,7 +533,148 @@ Key facts for integrators:
 
 ---
 
-## 4. Error reference
+## 4. Google Sign-In Flow
+
+Google is an **alternative way to obtain the same session**, not a third credential
+type. A user who signs in with Google receives the same HS256 JWT and refresh token
+as a password user; nothing downstream can tell the difference.
+
+### 4.1 The sequence
+
+```
+browser                    API                                   Google
+   │                        │                                      │
+   │ GET /auth/google/login │                                      │
+   ├───────────────────────>│ 302 + signed state cookie            │
+   │<───────────────────────┤                                      │
+   │ GET (Google authorize)                                        │
+   ├──────────────────────────────────────────────────────────────>│
+   │                        │              302 ?code=…&state=…     │
+   │                        │<─────────────────────────────────────┤
+   │ GET /auth/google/callback?code=…&state=…                      │
+   ├───────────────────────>│ code + PKCE verifier → token endpoint│
+   │                        ├─────────────────────────────────────>│
+   │                        │<─────────────────────────────────────┤
+   │                        │ verify ID token, find/create user    │
+   │ 302 /auth/callback?code=<one-time>                           │
+   │<───────────────────────┤                                      │
+   │ POST /auth/google/exchange {code}                            │
+   ├───────────────────────>│ mint JWT + refresh token             │
+   │   LoginResponse        │                                      │
+   │<───────────────────────┤                                      │
+```
+
+The SPA never sees a Google token, and never sees our tokens in a URL.
+
+### 4.2 The three endpoints
+
+| Endpoint | Auth | Result |
+| --- | --- | --- |
+| `GET /api/v1/auth/google/login` | none | `302` to Google + state cookie |
+| `GET /api/v1/auth/google/callback` | state cookie | `302` to the SPA with a one-time code, or `?error=` |
+| `POST /api/v1/auth/google/exchange` | the one-time code | `LoginResponse` (identical to `/login`) |
+
+All three are public. The state cookie is the only credential the callback accepts.
+
+### 4.3 State and PKCE
+
+- `/login` generates 32 random bytes each for `state` and the PKCE verifier, and
+  sets `oauth_google_state` to `base64url(payload).base64url(HMAC-SHA256(payload))`.
+  The payload is `{state, verifier, exp}`.
+- The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth/google`, and `Secure`
+  when `GOOGLE_REDIRECT_URL` is `https`. `Lax` — not `Strict` — because the browser
+  arrives from `accounts.google.com` on a cross-site top-level navigation.
+- The verifier is **signed, not encrypted**. It is useless without the authorization
+  code, and the cookie is HttpOnly, single-use and lives for minutes.
+- `/callback` clears the cookie **first**, then verifies the signature and expiry,
+  then compares the URL `state` with the cookie's using a constant-time compare.
+  A missing, tampered, expired or mismatched cookie is `invalid_state`.
+- The verifier from the cookie is sent to Google's token endpoint. Without it, a
+  stolen authorization code is not redeemable.
+
+### 4.4 How a user is identified
+
+- The ID token is verified with Google's published keys: signature, `iss`,
+  `aud == GOOGLE_CLIENT_ID`, and `exp`. Failures are `google_failed`.
+- The identity key is the `sub` claim, stored as
+  `oauth_accounts.provider_user_id` with `provider = 'google'`. **Email is never used
+  to match an account.**
+- `email_verified` must be `true`; otherwise the login fails with
+  `email_not_verified`.
+- An empty `sub` or `email` is treated as an invalid token.
+- A user who matches an existing `sub` is logged in. `is_active = false` yields
+  `account_disabled`.
+- A user whose email belongs to an existing local account is **rejected** with
+  `account_conflict`. There is no auto-linking: the password account never proved it
+  owns that address.
+- A genuinely new user is created in one transaction: `users` row
+  (`role='user'`, `password_hash NULL`, `email_verified=true`, `is_active=true`)
+  plus the `oauth_accounts` row.
+- The username is derived from the email local part, sanitised to
+  `[a-z0-9_.-]`, padded to at least 3 characters, and suffixed with random characters
+  on a collision. At most 3 attempts are made.
+
+### 4.5 The one-time code
+
+- `/callback` does **not** mint tokens. It stores `user_id` in memory under a
+  256-bit code and redirects.
+- The code is valid for **60 seconds**, is **single-use** (deleted on read), and is
+  stored only in the API process's memory. A restart or a second replica simply
+  invalidates outstanding codes; the user clicks the button again.
+- The store holds a user ID, never a token. Consequently a bug in the store cannot
+  leak a session.
+- `/exchange` re-reads the user before minting, so an account deactivated or deleted
+  between the callback and the exchange is rejected (`403 account_disabled` /
+  `401 invalid_code`).
+- A replayed, expired or unknown code all return `401 invalid_code`.
+
+### 4.6 Error vocabulary
+
+The browser flow uses `?error=` values; `/exchange` uses the normal error envelope.
+They are different on purpose: the redirect cannot carry a JSON body.
+
+| Situation | Browser sees | `/exchange` sees |
+| --- | --- | --- |
+| User cancelled / provider error | `login?error=google_cancelled` | — |
+| Missing/tampered/expired cookie, state mismatch | `login?error=invalid_state` | — |
+| Google reported the email unverified | `login?error=email_not_verified` | — |
+| Email belongs to a local account | `login?error=account_conflict` | — |
+| Matched account is inactive | `login?error=account_disabled` | `403 account_disabled` |
+| Code exchange or ID-token verification failed | `login?error=google_failed` | — |
+| Code unknown, expired or reused | — | `401 invalid_code` |
+| More than 30 requests/minute from one address | `login?error=google_failed` | `429 too_many_requests` |
+
+The SPA must treat the set as closed: render a message for a known value, a generic
+one otherwise. Never echo the raw query value into the page.
+
+### 4.7 What is stored
+
+| Value | Stored? | Where |
+| --- | --- | --- |
+| Google `sub` | **Yes** | `oauth_accounts.provider_user_id` |
+| Google email (snapshot) | **Yes** | `oauth_accounts.email`, `users.email` |
+| Google access token | **No** | never requested (`offline_access` is not used) |
+| Google refresh token | **No** | never requested |
+| Google ID token | **No** | verified and discarded |
+| Our refresh token | **Yes**, hashed | `refresh_tokens.token_hash`, as for password login |
+
+### 4.8 Frontend rules
+
+1. The Google button is a plain `<a href="/api/v1/auth/google/login">`, a full
+   navigation. Never `fetch` it: the browser must follow Google's redirect.
+2. `/auth/callback` reads `?code=`, calls `/exchange`, stores the tokens, then
+   replaces the history entry with the destination. On failure it redirects to
+   `/login?error=…`.
+3. Guard the callback effect with a `useRef` so React StrictMode's double effect
+   does not exchange the single-use code twice.
+4. The access token stays in memory; the refresh token goes in `localStorage`.
+   That is an XSS trade-off documented in `AGENTS.md`, not an accident.
+5. Session restore on load must be single-flight: see §1.5, the same lock applies
+   because refresh tokens rotate on every use.
+
+---
+
+## 5. Error reference
 
 The body shape is always the same:
 
@@ -542,6 +688,9 @@ The body shape is always the same:
 | `invalid_input` | 400 | Field validation failed |
 | `invalid_credentials` | 401 | Wrong password, unknown user, or inactive account |
 | `invalid_refresh_token` | 401 | Unknown, expired, rotated, replayed, or orphaned token |
+| `invalid_code` | 401 | Google one-time code unknown, expired or already used |
+| `account_disabled` | 403 | Account deactivated before the Google code was exchanged |
+| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address |
 | `unauthorized` | 401 | Missing/invalid JWT or API key |
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
 | `not_found` | 404 | Unknown route, or unknown/foreign/revoked key |
@@ -553,7 +702,7 @@ The body shape is always the same:
 
 ---
 
-## 5. Invariants for backend developers
+## 6. Invariants for backend developers
 
 - Handlers map domain errors to status codes. Services return sentinels; they never
   write HTTP.
@@ -571,5 +720,15 @@ The body shape is always the same:
   `identity.WithUserID`, so handlers stay credential-agnostic.
 - Neither middleware re-checks `users.is_active`. If that changes, it is a behaviour
   change for both credential types and must be reflected here and in the contract.
+- Google accounts are matched by the ID token's `sub`, never by email. The email is
+  only used to *reject* a conflict. There is no auto-linking and no email-based
+  account takeover path.
+- The Google flow mints tokens in exactly one place: `Service.ExchangeLoginCode`.
+  `LoginWithGoogle` returns a user only, and the one-time code store holds a user ID
+  and an expiry, never a token.
+- Google access and refresh tokens are never requested, stored or logged. If a future
+  change needs Google APIs, that is a new design decision, not a tweak here.
+- Request logging records `URL.Path` only. The OAuth code and state travel in the
+  query string and must never appear in a log line.
 - Keep `contracts/openapi.yaml` in sync. This document explains behaviour; the
   OpenAPI file is the wire contract.
