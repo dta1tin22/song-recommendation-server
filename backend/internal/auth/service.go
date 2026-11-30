@@ -196,8 +196,8 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 		return nil, ErrInvalidCredentials
 	}
 
-	// The token pair is minted by the same code /login uses, so Google sessions
-	// are indistinguishable downstream.
+	// Mint through the shared seam, so a password login and a Google login
+	// produce identical tokens and the same session bookkeeping.
 	return s.IssueSession(ctx, user, in.UserAgent, in.IPAddress)
 }
 
