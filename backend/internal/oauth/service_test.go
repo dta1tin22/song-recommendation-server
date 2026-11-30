@@ -146,7 +146,7 @@ func newTestService() (*Service, *fakeRepo, *fakeProvider, *fakeSessions, *Memor
 	repo := newFakeRepo()
 	provider := &fakeProvider{}
 	sessions := &fakeSessions{}
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	return NewService(repo, provider, sessions, store), repo, provider, sessions, store
 }
 
@@ -448,7 +448,7 @@ func TestExchangeLoginCodeRejectsUnknownAndExpired(t *testing.T) {
 	store.now = func() time.Time { return base }
 	code, _ := svc.IssueLoginCode(context.Background(), 5)
 
-	store.now = func() time.Time { return base.Add(loginCodeTTL + time.Second) }
+	store.now = func() time.Time { return base.Add(LoginCodeTTL + time.Second) }
 	if _, err := svc.ExchangeLoginCode(context.Background(), ExchangeInput{Code: code}); !errors.Is(err, ErrInvalidLoginCode) {
 		t.Fatalf("expired code error = %v, want ErrInvalidLoginCode", err)
 	}

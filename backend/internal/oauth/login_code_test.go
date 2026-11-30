@@ -7,7 +7,7 @@ import (
 )
 
 func TestLoginCodeSingleUse(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	ctx := context.Background()
 
 	code, err := store.Put(ctx, 42)
@@ -32,7 +32,7 @@ func TestLoginCodeSingleUse(t *testing.T) {
 }
 
 func TestLoginCodeUnknown(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 
 	if _, ok := store.Take(context.Background(), "not-a-code"); ok {
 		t.Error("Take accepted an unknown code")
@@ -43,7 +43,7 @@ func TestLoginCodeUnknown(t *testing.T) {
 }
 
 func TestLoginCodeExpires(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	ctx := context.Background()
 
 	base := time.Now()
@@ -55,7 +55,7 @@ func TestLoginCodeExpires(t *testing.T) {
 	}
 
 	// Just inside the TTL.
-	store.now = func() time.Time { return base.Add(loginCodeTTL - time.Second) }
+	store.now = func() time.Time { return base.Add(LoginCodeTTL - time.Second) }
 	if _, ok := store.Take(ctx, code); !ok {
 		t.Fatal("code expired before its TTL")
 	}
@@ -66,14 +66,14 @@ func TestLoginCodeExpires(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Put returned error: %v", err)
 	}
-	store.now = func() time.Time { return base.Add(loginCodeTTL) }
+	store.now = func() time.Time { return base.Add(LoginCodeTTL) }
 	if _, ok := store.Take(ctx, code); ok {
 		t.Error("code was accepted at its exact expiry instant")
 	}
 }
 
 func TestLoginCodeUnique(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	ctx := context.Background()
 
 	seen := make(map[string]struct{}, 100)
@@ -93,7 +93,7 @@ func TestLoginCodeUnique(t *testing.T) {
 }
 
 func TestLoginCodeSweepsExpiredEntries(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	ctx := context.Background()
 
 	base := time.Now()
@@ -105,7 +105,7 @@ func TestLoginCodeSweepsExpiredEntries(t *testing.T) {
 
 	// A later Put sweeps the expired entry, so the map does not grow without
 	// bound when nobody calls Take.
-	store.now = func() time.Time { return base.Add(loginCodeTTL + time.Second) }
+	store.now = func() time.Time { return base.Add(LoginCodeTTL + time.Second) }
 	if _, err := store.Put(ctx, 2); err != nil {
 		t.Fatalf("Put returned error: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestLoginCodeSweepsExpiredEntries(t *testing.T) {
 }
 
 func TestLoginCodeRejectsWhenFull(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	ctx := context.Background()
 
 	for i := 0; i < maxPendingLoginCodes; i++ {
@@ -135,7 +135,7 @@ func TestLoginCodeRejectsWhenFull(t *testing.T) {
 }
 
 func TestLoginCodeSweepLoopStops(t *testing.T) {
-	store := NewMemoryLoginCodeStore(loginCodeTTL)
+	store := NewMemoryLoginCodeStore(LoginCodeTTL)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	done := make(chan struct{})

@@ -8,9 +8,10 @@ import (
 )
 
 const (
-	// The SPA exchanges the code immediately after the redirect. A minute is
-	// generous for a slow page load while keeping the credential short-lived.
-	loginCodeTTL = 60 * time.Second
+	// LoginCodeTTL is how long the SPA has to exchange a one-time code. The
+	// exchange happens immediately after the redirect; a minute is generous for
+	// a slow page load while keeping the credential short-lived.
+	LoginCodeTTL = 60 * time.Second
 
 	// Bounds memory. Reaching this only happens during a flood of abandoned
 	// logins, which the per-IP limiter also throttles.
