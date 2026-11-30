@@ -13,6 +13,7 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
 )
@@ -31,7 +32,24 @@ func Run(cfg *config.Config) {
 	apiKeyService := apikey.NewService(apiKeyRepo)
 	apiKeyHandler := apikey.NewHandler(apiKeyService)
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler)
+	oauthRepo := oauth.NewRepository(dbPool)
+	googleProvider := oauth.NewGoogleProvider(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.RedirectURL)
+	loginCodes := oauth.NewMemoryLoginCodeStore(oauth.LoginCodeTTL)
+	oauthService := oauth.NewService(oauthRepo, googleProvider, authService, loginCodes)
+	oauthHandler := oauth.NewHandler(oauthService, oauth.HandlerConfig{
+		FrontendURL:  cfg.OAuth.FrontendURL,
+		StateTTL:     cfg.OAuth.StateTTL,
+		CookieSecret: []byte(cfg.OAuth.CookieSecret),
+		CookieSecure: cfg.OAuth.CookieSecure,
+	})
+
+	// The code store sweeps on write, but an idle server must still release
+	// entries abandoned by users who never loaded the callback page.
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	defer stopSweep()
+	go loginCodes.SweepLoop(sweepCtx, time.Minute)
+
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

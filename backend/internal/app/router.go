@@ -5,6 +5,7 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
 
@@ -12,9 +13,9 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler) *chi.Mux {
+func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, oauthHandler *oauth.Handler) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(chimiddleware.Logger)
+	r.Use(requestLogger)
 	r.Use(chimiddleware.Recoverer)
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +32,11 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
 			authHandler.Routes(r)
+			// Public by design: Google cannot send a JWT. The signed state
+			// cookie plus PKCE protects the callback.
+			r.Route("/google", func(r chi.Router) {
+				oauthHandler.Routes(r)
+			})
 		})
 
 		r.Route("/api-keys", func(r chi.Router) {
