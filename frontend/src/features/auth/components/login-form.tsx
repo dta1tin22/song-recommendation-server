@@ -1,20 +1,61 @@
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
+import { GoogleButton } from "@/features/auth/components/google-button";
+import type { GoogleErrorCode } from "@/features/auth/types/auth.types";
+
+const ERROR_MESSAGES: Record<GoogleErrorCode, string> = {
+  google_cancelled: "Google sign-in was cancelled.",
+  invalid_state: "That sign-in attempt expired. Please try again.",
+  email_not_verified: "Google has not verified this email address.",
+  account_conflict: "An account with this email already exists. Log in with your password.",
+  account_disabled: "This account has been disabled.",
+  invalid_code: "That sign-in link has expired. Please try again.",
+  google_failed: "Google sign-in failed. Please try again.",
+};
+
+function googleErrorMessage(raw: string | null): string | null {
+  if (!raw) return null;
+  // Whitelist lookup only: an unknown value never reaches the page, so the query
+  // string cannot be used to inject text.
+  return Object.prototype.hasOwnProperty.call(ERROR_MESSAGES, raw)
+    ? ERROR_MESSAGES[raw as GoogleErrorCode]
+    : ERROR_MESSAGES.google_failed;
+}
 
 export function LoginForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(false);
+  const [searchParams] = useSearchParams();
+
+  const googleError = googleErrorMessage(searchParams.get("error"));
 
   return (
     <div className="w-full max-w-[420px] rounded-lg border border-border bg-background p-7 shadow-sm">
       <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Log In</h1>
+      </div>
+
+      {googleError ? (
+        <p
+          role="alert"
+          className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
+        >
+          {googleError}
+        </p>
+      ) : null}
+
+      <GoogleButton />
+
+      <div className="my-5 flex items-center gap-3 text-xs uppercase tracking-wide text-muted-foreground">
+        <span className="h-px flex-1 bg-border" />
+        or
+        <span className="h-px flex-1 bg-border" />
       </div>
 
       <form className="space-y-4" onSubmit={(event) => event.preventDefault()}>
