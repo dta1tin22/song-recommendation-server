@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/features/auth/auth-context";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -19,6 +20,8 @@ export interface TopBarProps {
 }
 
 export function TopBar({ active = "search" }: TopBarProps) {
+  const { status } = useAuth();
+
   return (
     <header className="fixed top-0 left-0 right-0 z-50 w-full border-b border-border bg-background">
       <div className="mx-auto flex h-14 max-w-[920px] items-center justify-between px-4 sm:px-6">
@@ -57,11 +60,21 @@ export function TopBar({ active = "search" }: TopBarProps) {
 
           <div className="hidden h-4 w-px bg-border sm:block" />
 
-          <Button asChild size="icon-sm" className="rounded-full">
-            <Link to={PATHS.account} aria-label="User Account">
-              <UserRound aria-hidden="true" className="size-4" />
-            </Link>
-          </Button>
+          {status === "authenticated" ? (
+            <Button asChild size="icon-sm" className="rounded-full">
+              <Link to={PATHS.account} aria-label="User Account">
+                <UserRound aria-hidden="true" className="size-4" />
+              </Link>
+            </Button>
+          ) : status === "anonymous" ? (
+            <Button asChild size="sm">
+              <Link to={PATHS.login}>Log In</Link>
+            </Button>
+          ) : (
+            // Session restore in flight: reserve the same footprint so the
+            // header does not jump when the state resolves.
+            <div aria-hidden="true" className="size-8" />
+          )}
         </div>
       </div>
     </header>

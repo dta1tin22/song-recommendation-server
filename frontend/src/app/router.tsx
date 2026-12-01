@@ -1,7 +1,7 @@
 import { Navigate, Route, Routes } from "react-router";
 
 import { AccountPage } from "@/features/account";
-import { AuthCallbackPage, LoginPage, SignupPage } from "@/features/auth";
+import { AuthCallbackPage, LoginPage, RequireAuth, SignupPage } from "@/features/auth";
 import { HomePage } from "@/features/home";
 import { SearchPage } from "@/features/search";
 
@@ -15,7 +15,9 @@ export function AppRouter() {
       <Route path={PATHS.authCallback} element={<AuthCallbackPage />} />
       <Route path={PATHS.signup} element={<SignupPage />} />
       <Route path={PATHS.search} element={<SearchPage />} />
-      <Route path={PATHS.account} element={<AccountPage />} />
+      <Route element={<RequireAuth />}>
+        <Route path={PATHS.account} element={<AccountPage />} />
+      </Route>
       <Route path="*" element={<Navigate to={PATHS.home} replace />} />
     </Routes>
   );
