@@ -5,7 +5,9 @@ import (
 	"log"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	pgxvec "github.com/pgvector/pgvector-go/pgx"
 )
 
 // NewPool parses dbUrl, opens a pgx pool with the API's connection limits and
@@ -19,6 +21,9 @@ func NewPool(ctx context.Context, dbUrl string) *pgxpool.Pool {
 
 	config.MaxConns = 10
 	config.MaxConnLifetime = time.Hour
+	config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		return pgxvec.RegisterTypes(ctx, conn)
+	}
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
