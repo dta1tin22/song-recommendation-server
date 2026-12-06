@@ -60,6 +60,26 @@ type Track struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// TrackSeedInput identifies the track a recommendation request is seeded with.
+// It is the domain form of the request body, not a wire type: the handler owns
+// the camelCase JSON shape and maps into this struct.
+//
+// No field is individually mandatory. The catalog is not populated yet, so a
+// seed may come from the web UI (TrackID of a known row), from an external
+// plugin (title/artist metadata) or from a file fingerprint (AcoustID). The
+// service requires at least one usable identifier rather than a specific one.
+//
+// TrackID is also used for self-exclusion: the recommended set must never echo
+// the seed track back to the caller.
+type TrackSeedInput struct {
+	TrackID       *int64
+	Title         string
+	ArtistDisplay string
+	PrimaryMBID   *string
+	AcoustID      *string
+	DurationMS    *int64
+}
+
 // VariantType is one of the variant_type values allowed by the schema comment.
 // It has no CHECK constraint in the database, so the type is what keeps the
 // set closed in Go. It maps to VARCHAR transparently.

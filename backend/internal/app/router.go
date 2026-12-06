@@ -5,6 +5,7 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
 
@@ -12,7 +13,7 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler) *chi.Mux {
+func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, catalogHandler *catalog.Handler) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
@@ -36,6 +37,13 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 		r.Route("/api-keys", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
 			apiKeyHandler.Routes(r)
+		})
+
+		// Catalog reads and recommendations are web-user endpoints: one
+		// middleware mount covers both resource roots.
+		r.Group(func(r chi.Router) {
+			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+			catalogHandler.Routes(r)
 		})
 	})
 

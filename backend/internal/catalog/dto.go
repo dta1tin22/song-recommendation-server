@@ -10,10 +10,10 @@ package catalog
 //   - duration_ms is int32 in the database; the DTO widens it to int64 so the
 //     wire type is stable if the schema is ever widened.
 //
-// Mappers (ToSummary/ToDetail) are intentionally absent: two detail fields have
-// no complete source yet. matchConfidence comes from the recommendation/matcher
-// layer, and appearedInAlbums must be parsed out of the still-unfinalized
-// releases_summary JSONB. Both land when the repository and service exist.
+// Mappers (ToSummary/ToDetail) live in mock_repo.go and assemble the wire view,
+// including the two fields with no complete source yet: matchConfidence is the
+// matcher's relevance score and is hardcoded to 0.95 until that layer exists,
+// and appearedInAlbums stays an empty slice until releases_summary is typed.
 
 // AlbumAppearance is one entry of appearedInAlbums: a release the track was
 // published on, as surfaced by the (currently untyped) releases_summary JSONB.
