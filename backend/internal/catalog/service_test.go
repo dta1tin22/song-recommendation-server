@@ -73,14 +73,14 @@ func TestServiceGetTrackDetailPassesRepositoryResult(t *testing.T) {
 	}
 }
 
-func TestServiceNextRecommendationsLimit(t *testing.T) {
+func TestServiceSimilarTracksLimit(t *testing.T) {
 	validSeed := catalog.TrackSeedInput{Title: "Xtal"}
 
 	t.Run("defaults when omitted", func(t *testing.T) {
 		repo := &fakeRepository{}
 		svc := catalog.NewService(repo)
 
-		if _, err := svc.NextRecommendations(context.Background(), validSeed, nil, 0); err != nil {
+		if _, err := svc.SimilarTracks(context.Background(), validSeed, nil, 0); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if repo.gotLimit != 10 {
@@ -93,7 +93,7 @@ func TestServiceNextRecommendationsLimit(t *testing.T) {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
-			if _, err := svc.NextRecommendations(context.Background(), validSeed, nil, limit); err != nil {
+			if _, err := svc.SimilarTracks(context.Background(), validSeed, nil, limit); err != nil {
 				t.Fatalf("limit %d: unexpected error: %v", limit, err)
 			}
 			if repo.gotLimit != limit {
@@ -107,7 +107,7 @@ func TestServiceNextRecommendationsLimit(t *testing.T) {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
-			_, err := svc.NextRecommendations(context.Background(), validSeed, nil, limit)
+			_, err := svc.SimilarTracks(context.Background(), validSeed, nil, limit)
 			if !errors.Is(err, catalog.ErrInvalidInput) {
 				t.Errorf("limit %d: error = %v, want ErrInvalidInput", limit, err)
 			}
@@ -121,14 +121,14 @@ func TestServiceNextRecommendationsLimit(t *testing.T) {
 	})
 }
 
-func TestServiceNextRecommendationsExclusions(t *testing.T) {
+func TestServiceSimilarTracksExclusions(t *testing.T) {
 	validSeed := catalog.TrackSeedInput{Title: "Xtal"}
 
 	t.Run("drops non-positive IDs", func(t *testing.T) {
 		repo := &fakeRepository{}
 		svc := catalog.NewService(repo)
 
-		if _, err := svc.NextRecommendations(context.Background(), validSeed, []int64{-1, 0, 2, 3}, 10); err != nil {
+		if _, err := svc.SimilarTracks(context.Background(), validSeed, []int64{-1, 0, 2, 3}, 10); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 
@@ -152,7 +152,7 @@ func TestServiceNextRecommendationsExclusions(t *testing.T) {
 			ids[i] = int64(i + 1)
 		}
 
-		_, err := svc.NextRecommendations(context.Background(), validSeed, ids, 10)
+		_, err := svc.SimilarTracks(context.Background(), validSeed, ids, 10)
 		if !errors.Is(err, catalog.ErrInvalidInput) {
 			t.Fatalf("error = %v, want ErrInvalidInput", err)
 		}
@@ -162,11 +162,11 @@ func TestServiceNextRecommendationsExclusions(t *testing.T) {
 	})
 }
 
-func TestServiceNextRecommendationsSeed(t *testing.T) {
+func TestServiceSimilarTracksSeed(t *testing.T) {
 	repo := &fakeRepository{}
 	svc := catalog.NewService(repo)
 
-	_, err := svc.NextRecommendations(context.Background(), catalog.TrackSeedInput{}, nil, 10)
+	_, err := svc.SimilarTracks(context.Background(), catalog.TrackSeedInput{}, nil, 10)
 	if !errors.Is(err, catalog.ErrInvalidInput) {
 		t.Fatalf("empty seed: error = %v, want ErrInvalidInput", err)
 	}
@@ -197,7 +197,7 @@ func TestServiceNextRecommendationsSeed(t *testing.T) {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
-			if _, err := svc.NextRecommendations(context.Background(), seed, nil, 10); err != nil {
+			if _, err := svc.SimilarTracks(context.Background(), seed, nil, 10); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if repo.similarCalls != 1 {
@@ -212,17 +212,17 @@ func TestServiceNextRecommendationsSeed(t *testing.T) {
 		svc := catalog.NewService(repo)
 
 		seed := catalog.TrackSeedInput{Title: "  ", PrimaryMBID: &blank, AcoustID: &blank}
-		if _, err := svc.NextRecommendations(context.Background(), seed, nil, 10); !errors.Is(err, catalog.ErrInvalidInput) {
+		if _, err := svc.SimilarTracks(context.Background(), seed, nil, 10); !errors.Is(err, catalog.ErrInvalidInput) {
 			t.Errorf("error = %v, want ErrInvalidInput", err)
 		}
 	})
 }
 
-func TestServiceNextRecommendationsNormalizesNilResult(t *testing.T) {
+func TestServiceSimilarTracksNormalizesNilResult(t *testing.T) {
 	repo := &fakeRepository{summaries: nil}
 	svc := catalog.NewService(repo)
 
-	tracks, err := svc.NextRecommendations(context.Background(), catalog.TrackSeedInput{Title: "Xtal"}, nil, 10)
+	tracks, err := svc.SimilarTracks(context.Background(), catalog.TrackSeedInput{Title: "Xtal"}, nil, 10)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

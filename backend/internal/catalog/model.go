@@ -60,7 +60,7 @@ type Track struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// TrackSeedInput identifies the track a recommendation request is seeded with.
+// TrackSeedInput identifies the track a similar-tracks request is seeded with.
 // It is the domain form of the request body, not a wire type: the handler owns
 // the camelCase JSON shape and maps into this struct.
 //

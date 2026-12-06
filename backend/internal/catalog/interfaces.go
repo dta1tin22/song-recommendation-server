@@ -4,7 +4,7 @@ import "context"
 
 // Repository is the read contract for the music catalog.
 //
-// It deliberately returns wire DTOs rather than Track rows. The recommendation
+// It deliberately returns wire DTOs rather than Track rows. The similar-track
 // surface needs exactly the fields the DTOs carry, including the match
 // confidence that has no database column, so mapping at the repository boundary
 // keeps the service free of presentation concerns. A future pgx implementation

@@ -7,11 +7,11 @@ import (
 )
 
 const (
-	// defaultRecommendationLimit applies when the client omits limit.
-	defaultRecommendationLimit = 10
-	// maxRecommendationLimit bounds a single page so one request cannot ask the
+	// defaultSimilarTracksLimit applies when the client omits limit.
+	defaultSimilarTracksLimit = 10
+	// maxSimilarTracksLimit bounds a single page so one request cannot ask the
 	// catalog for an unbounded slice.
-	maxRecommendationLimit = 50
+	maxSimilarTracksLimit = 50
 	// maxExcludedTracks bounds the exclusion list. The mock does not need it, but
 	// the real query will, and rejecting here keeps the contract stable.
 	maxExcludedTracks = 200
@@ -38,14 +38,14 @@ func (s *Service) GetTrackDetail(ctx context.Context, id int64) (*TrackDetailDTO
 	return s.tracks.GetTrackDetail(ctx, id)
 }
 
-// NextRecommendations returns similar tracks for seed, excluding excludeIDs.
+// SimilarTracks returns similar tracks for seed, excluding excludeIDs.
 //
 // limit is normalized here and never trusted as sent: 0 means "client omitted
 // it" and becomes the default; anything outside 1..max is rejected rather than
 // clamped, so a client asking for 500 learns it asked for too much instead of
 // silently receiving 50.
-func (s *Service) NextRecommendations(ctx context.Context, seed TrackSeedInput, excludeIDs []int64, limit int) ([]TrackSummaryDTO, error) {
-	limit, err := normalizeRecommendationLimit(limit)
+func (s *Service) SimilarTracks(ctx context.Context, seed TrackSeedInput, excludeIDs []int64, limit int) ([]TrackSummaryDTO, error) {
+	limit, err := normalizeSimilarTracksLimit(limit)
 	if err != nil {
 		return nil, err
 	}
@@ -80,13 +80,13 @@ func (s *Service) NextRecommendations(ctx context.Context, seed TrackSeedInput, 
 	return tracks, nil
 }
 
-// normalizeRecommendationLimit applies the default and the bounds.
-func normalizeRecommendationLimit(limit int) (int, error) {
+// normalizeSimilarTracksLimit applies the default and the bounds.
+func normalizeSimilarTracksLimit(limit int) (int, error) {
 	switch {
 	case limit == 0:
-		return defaultRecommendationLimit, nil
-	case limit < 0 || limit > maxRecommendationLimit:
-		return 0, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInput, maxRecommendationLimit)
+		return defaultSimilarTracksLimit, nil
+	case limit < 0 || limit > maxSimilarTracksLimit:
+		return 0, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInput, maxSimilarTracksLimit)
 	default:
 		return limit, nil
 	}

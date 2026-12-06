@@ -39,8 +39,8 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 			apiKeyHandler.Routes(r)
 		})
 
-		// Catalog reads and recommendations are web-user endpoints: one
-		// middleware mount covers both resource roots.
+		// Catalog reads and similar-track lookups are web-user endpoints: one
+		// middleware mount covers the whole catalog domain.
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
 			catalogHandler.Routes(r)

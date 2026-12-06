@@ -23,12 +23,11 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// Routes registers the catalog paths relative to their mount point. The
-// recommendation path lives under a different resource root but shares the
-// auth-protected group, so both are registered in one place.
+// Routes registers the catalog paths relative to their mount point. Both live
+// under the same auth-protected group and the same resource root.
 func (h *Handler) Routes(r chi.Router) {
 	r.Get("/tracks/{id}", h.GetTrack)
-	r.Post("/recommendations/next", h.NextRecommendations)
+	r.Post("/tracks/similar", h.SimilarTracks)
 }
 
 // seedRequest is the wire form of a seed track. Field names are camelCase for
@@ -60,15 +59,15 @@ func (s *seedRequest) toInput() TrackSeedInput {
 	}
 }
 
-type nextRequest struct {
+type similarTracksRequest struct {
 	Seed            *seedRequest `json:"seed"`
 	ExcludeTrackIDs []int64      `json:"exclude_track_ids"`
 	Limit           int          `json:"limit"`
 }
 
-// nextResponse wraps the page so the envelope can grow (cursor, echo of the
-// applied limit) without changing the tracks representation.
-type nextResponse struct {
+// similarTracksResponse wraps the page so the envelope can grow (cursor, echo
+// of the applied limit) without changing the tracks representation.
+type similarTracksResponse struct {
 	Tracks []TrackSummaryDTO `json:"tracks"`
 }
 
@@ -92,21 +91,21 @@ func (h *Handler) GetTrack(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, detail)
 }
 
-// NextRecommendations handles POST /api/v1/recommendations/next.
-func (h *Handler) NextRecommendations(w http.ResponseWriter, r *http.Request) {
-	var req nextRequest
+// SimilarTracks handles POST /api/v1/tracks/similar.
+func (h *Handler) SimilarTracks(w http.ResponseWriter, r *http.Request) {
+	var req similarTracksRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		httpx.WriteDecodeError(w, err)
 		return
 	}
 
-	tracks, err := h.svc.NextRecommendations(r.Context(), req.Seed.toInput(), req.ExcludeTrackIDs, req.Limit)
+	tracks, err := h.svc.SimilarTracks(r.Context(), req.Seed.toInput(), req.ExcludeTrackIDs, req.Limit)
 	if err != nil {
 		writeCatalogError(w, err)
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, nextResponse{Tracks: tracks})
+	httpx.WriteJSON(w, http.StatusOK, similarTracksResponse{Tracks: tracks})
 }
 
 // writeCatalogError maps catalog domain errors onto HTTP status codes. Only

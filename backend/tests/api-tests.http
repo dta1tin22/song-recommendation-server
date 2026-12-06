@@ -96,9 +96,9 @@ Authorization: Bearer {{token}}
 GET {{baseUrl}}/tracks/1
 
 ###
-# Recommendations: Seed by Track ID -> 200
+# Similar Tracks: Seed by Track ID -> 200
 # The seed's own trackId is always excluded, so track 1 is absent here.
-POST {{baseUrl}}/recommendations/next
+POST {{baseUrl}}/tracks/similar
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
@@ -110,9 +110,9 @@ Content-Type: application/json
 }
 
 ###
-# Recommendations: Metadata Seed + Exclusions -> 200
+# Similar Tracks: Metadata Seed + Exclusions -> 200
 # Excludes track 1 and returns at most one track (track 2).
-POST {{baseUrl}}/recommendations/next
+POST {{baseUrl}}/tracks/similar
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
@@ -127,9 +127,9 @@ Content-Type: application/json
 }
 
 ###
-# Recommendations: Everything Excluded -> 200 {"tracks":[]}
+# Similar Tracks: Everything Excluded -> 200 {"tracks":[]}
 # An empty page is [] and never null.
-POST {{baseUrl}}/recommendations/next
+POST {{baseUrl}}/tracks/similar
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
@@ -141,8 +141,8 @@ Content-Type: application/json
 }
 
 ###
-# Recommendations: Empty Seed -> 400 invalid_input
-POST {{baseUrl}}/recommendations/next
+# Similar Tracks: Empty Seed -> 400 invalid_input
+POST {{baseUrl}}/tracks/similar
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
@@ -151,8 +151,8 @@ Content-Type: application/json
 }
 
 ###
-# Recommendations: Limit Above Maximum -> 400 invalid_input
-POST {{baseUrl}}/recommendations/next
+# Similar Tracks: Limit Above Maximum -> 400 invalid_input
+POST {{baseUrl}}/tracks/similar
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
@@ -164,8 +164,8 @@ Content-Type: application/json
 }
 
 ###
-# Recommendations: Unknown Field -> 400 invalid_body
-POST {{baseUrl}}/recommendations/next
+# Similar Tracks: Unknown Field -> 400 invalid_body
+POST {{baseUrl}}/tracks/similar
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
