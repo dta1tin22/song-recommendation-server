@@ -156,7 +156,7 @@ export function LoginForm() {
               onChange={(event) => setRemember(event.target.checked)}
               className="size-3.5 cursor-pointer accent-primary"
             />
-            <span className="text-sm text-muted-foreground">Keep session persistent</span>
+            <span className="text-sm text-muted-foreground">Remember me</span>
           </label>
         </div>
 
