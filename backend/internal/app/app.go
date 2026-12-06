@@ -26,9 +26,10 @@ func Run(cfg *config.Config) {
 	var userRepo auth.UserRepository = auth.NewUserRepository(dbPool)
 	var refreshRepo auth.RefreshTokenRepository = auth.NewRefreshTokenRepository(dbPool)
 	var apiKeyRepo apikey.Repository = apikey.NewRepository(dbPool)
-	// The interface-typed variable is the seam: swapping in a pgx repository
-	// later must not change the composition root.
-	var trackRepo catalog.Repository = catalog.NewMockRepository()
+	// The interface-typed variable is the seam: the catalog reads Postgres, and
+	// a future implementation can replace it without touching the rest of the
+	// composition root.
+	var trackRepo catalog.Repository = catalog.NewRepository(dbPool)
 
 	authService := auth.NewService(userRepo, refreshRepo, cfg.JWTSecret, cfg.JWTTTL, cfg.RefreshTokenTTL, cfg.BCryptCost)
 	authHandler := auth.NewHandler(authService)

@@ -37,20 +37,21 @@ info:
     `X-API-Key` header. Using a key stamps `last_used_at`; a key that is unknown,
     revoked or expired is rejected with the same `401 unauthorized` as a bad JWT.
 
-    ### Catalog (mock)
-    The catalog endpoints are wired end to end but still serve a hardcoded,
-    in-memory set of three tracks (IDs 1-3): there is no upload pipeline or
-    database-backed catalog yet. They exist so the web UI and external plugins
-    can integrate against a stable contract before the recommendation engine
-    lands.
+    ### Catalog
+    Track detail and similar-track lookups are backed by PostgreSQL. There is no
+    upload pipeline yet, so the catalog stays empty until data is imported: on a
+    fresh database every track ID is a `404` and recommendations are an empty
+    page.
 
     - Response IDs are JSON strings (`"1"`), because a 64-bit integer cannot be
       represented losslessly in JavaScript. Request IDs (the seed and
       `exclude_track_ids`) are JSON numbers.
     - `matchConfidence` is a recommendation-layer score with no database column.
-      The mock returns a constant `0.95`.
-    - `appearedInAlbums` and `relatedVariants` are always `[]` for now;
-      `aliasMbids` is populated only where the mock track has one.
+      Detail lookups return a constant `0.95`; fallback recommendations return
+      `0.85` until the matcher and vector engine exist.
+    - `relatedVariants` is read from `track_recording_variants` in insertion
+      order. `appearedInAlbums` stays `[]` until `releases_summary` is typed and
+      parsed.
     - `POST /recommendations/next` never returns the seed track: a seed carrying
       `trackId` is added to the exclusion set by the server.
 
@@ -77,9 +78,9 @@ tags:
   - name: API Keys
     description: Create, list and revoke API keys for the authenticated user.
   - name: Catalog
-    description: Track detail and similar-track lookups (currently mocked).
+    description: Track detail backed by PostgreSQL.
   - name: Recommendations
-    description: Seed-based next-track recommendations (currently mocked).
+    description: Seed-based next-track recommendations from a random fallback.
 
 servers:
   - url: http://localhost:8080
@@ -743,14 +744,14 @@ paths:
       summary: Get a track by ID
       operationId: getTrackDetail
       description: |
-        Returns one track, including its album appearances and recording
-        variants.
+        Returns one track from PostgreSQL, including its album appearances and
+        recording variants.
 
-        The catalog is currently mocked: tracks 1-3 exist and any other ID is a
-        `404`. Response IDs are strings because a 64-bit integer cannot be
-        represented losslessly in JavaScript.
+        Response IDs are strings because a 64-bit integer cannot be represented
+        losslessly in JavaScript. Any ID that matches no row is a `404`,
+        including every ID while the catalog is still empty.
 
-        `matchConfidence` is a constant `0.95` for now: it is a
+        `matchConfidence` is a constant `0.95` for detail lookups: it is a
         recommendation-layer score, not a stored value.
       security:
         - bearerAuth: []
@@ -772,7 +773,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/TrackDetail'
               examples:
-                mockTrack:
+                example:
                   value:
                     id: '1'
                     primaryMbid: '11111111-1111-4111-8111-111111111111'
@@ -785,7 +786,13 @@ paths:
                     aliasMbids:
                       - 'aaaa1111-1111-4111-8111-111111111111'
                     appearedInAlbums: []
-                    relatedVariants: []
+                    relatedVariants:
+                      - recordingMbid: '12111111-1111-4111-8111-111111111111'
+                        title: Xtal (Live)
+                        artistDisplay: Aphex Twin
+                        durationMs: 301000
+                        score: 0.88
+                        variantType: live
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
@@ -827,10 +834,11 @@ paths:
         Returns tracks similar to `seed`, excluding any ID in
         `exclude_track_ids` and the seed's own `trackId`.
 
-        The recommendation engine is not implemented yet: the mock repository
-        returns the hardcoded catalog in ascending ID order, honoring exclusions
-        and `limit`. Seed metadata is accepted and validated but does not yet
-        influence the result.
+        The vector engine is not implemented yet. The repository currently
+        returns a random subset of the catalog, honoring `exclude_track_ids`, the
+        seed's own `trackId` and `limit`. Seed metadata is accepted and validated
+        but does not yet influence the result, and every returned
+        `matchConfidence` is a constant `0.85`.
 
         At least one of `seed.trackId`, `seed.title`, `seed.primaryMbid` or
         `seed.acoustidId` must be set.
@@ -879,14 +887,14 @@ paths:
                         artistDisplay: Aphex Twin
                         primaryAlbum: Windowlicker
                         durationMs: 363000
-                        matchConfidence: 0.95
+                        matchConfidence: 0.85
                       - id: '3'
                         primaryMbid: '33333333-3333-4333-8333-333333333333'
                         title: Roygbiv
                         artistDisplay: Boards of Canada
                         primaryAlbum: Music Has the Right to Children
                         durationMs: 151000
-                        matchConfidence: 0.95
+                        matchConfidence: 0.85
         '400':
           description: |
             The request was rejected.
@@ -1411,8 +1419,10 @@ components:
           minimum: 0
           maximum: 1
           description: |
-            Relevance score between 0 and 1, produced by the matcher. The mock
-            repository always returns 0.95.
+            Relevance score between 0 and 1. It is a matcher output with no
+            database column: detail lookups return `0.95` and fallback
+            recommendations return `0.85` until the matcher and vector engine
+            exist.
           example: 0.95
 
     TrackDetail:
@@ -1451,8 +1461,8 @@ components:
             relatedVariants:
               type: array
               description: |
-                Alternative recordings (instrumental, live, remix, ...). Always
-                `[]` until variants are joined into the view.
+                Alternative recordings (instrumental, live, remix, ...), read
+                from `track_recording_variants` in insertion order.
               items:
                 $ref: '#/components/schemas/RelatedVariant'
 
@@ -1505,7 +1515,9 @@ components:
           format: double
           minimum: 0
           maximum: 1
-          description: AcoustID confidence for this recording.
+          description: |
+            AcoustID confidence for this recording. The API rounds it to two
+            decimal places at the response boundary.
           example: 0.97
         variantType:
           type: string
@@ -1526,7 +1538,7 @@ components:
         at least one of `trackId`, `title`, `primaryMbid` or `acoustidId` must be
         present, otherwise the request is rejected with `invalid_input`.
 
-        `trackId` is the only field the mock currently acts on: it is added to
+        `trackId` is the only field the fallback currently acts on: it is added to
         the exclusion set so the seed is never recommended back.
       properties:
         trackId:
