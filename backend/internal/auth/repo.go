@@ -172,6 +172,31 @@ func (r *PostgresUserRepository) RecordSuccessfulLogin(ctx context.Context, user
 	return nil
 }
 
+// UpdatePassword replaces the stored bcrypt hash for one user and clears the
+// throttle state in the same statement. Clearing failed_logins/locked_until is
+// safe because the service only calls this after the current password has been
+// verified.
+func (r *PostgresUserRepository) UpdatePassword(ctx context.Context, userID int64, passwordHash string) error {
+	const query = `
+		UPDATE users
+		SET password_hash = $2,
+		    failed_logins = 0,
+		    locked_until  = NULL,
+		    updated_at    = now()
+		WHERE id = $1
+	`
+
+	tag, err := r.pool.Exec(ctx, query, userID, passwordHash)
+	if err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+
+	return nil
+}
+
 // ScanUser scans one row selected in UserColumns order, translating pgx's
 // no-rows sentinel into ErrUserNotFound for every read path. It is exported so
 // the oauth feature can read users without duplicating the column contract.

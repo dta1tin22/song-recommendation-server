@@ -63,6 +63,13 @@ type RefreshInput struct {
 	RefreshToken string
 }
 
+// ChangePasswordInput carries the proof of the current password plus its
+// replacement. Neither value is trimmed: spaces are significant in passwords.
+type ChangePasswordInput struct {
+	CurrentPassword string
+	NewPassword     string
+}
+
 // RefreshResult carries the rotated pair. The presented refresh token is spent
 // by a successful refresh; clients must replace their stored copy with
 // RefreshToken or they will be logged out on the next attempt.
@@ -323,6 +330,62 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 	}
 
 	return s.refresh.DeleteByHash(ctx, hashRefreshToken(raw))
+}
+
+// ChangePassword verifies the current password and replaces it with the new
+// one. It is only reachable behind authentication, so the current-password
+// check is what keeps a stolen access token from taking over the account.
+//
+// It deliberately does not touch refresh tokens: this session and every other
+// signed-in device stay authenticated until their own tokens expire. The new
+// password may equal the current one; it is still re-hashed with a fresh salt.
+func (s *Service) ChangePassword(ctx context.Context, userID int64, in ChangePasswordInput) error {
+	user, err := s.repo.GetUserByID(ctx, userID)
+	if err != nil {
+		// A token whose account was deleted is treated as an ordinary
+		// credential failure, not as a distinct state.
+		if errors.Is(err, ErrUserNotFound) {
+			return ErrInvalidCredentials
+		}
+		return err
+	}
+
+	if in.CurrentPassword == "" || in.NewPassword == "" {
+		return fmt.Errorf("%w: current and new password are required", ErrInvalidInput)
+	}
+
+	// RequireAuth is stateless and never re-checks users.is_active, so the
+	// service is the only place that can refuse a deactivated account.
+	if !user.IsActive {
+		return ErrInvalidCredentials
+	}
+
+	// Same order as Login: check the lock before judging the password, and burn
+	// a real bcrypt comparison either way so a 423 costs what a 401 costs.
+	if user.LockedUntil != nil && user.LockedUntil.After(time.Now()) {
+		_ = s.comparePassword(user, in.CurrentPassword)
+		return ErrAccountLocked
+	}
+
+	if !s.comparePassword(user, in.CurrentPassword) {
+		// Wrong guesses count against the same throttle as a failed login, so a
+		// stolen access token cannot be used to brute-force the password.
+		if repoErr := s.repo.RecordFailedLogin(ctx, user.ID, lockoutMaxFailedLogins, lockoutDuration); repoErr != nil {
+			return fmt.Errorf("record failed login: %w", repoErr)
+		}
+		return ErrInvalidCredentials
+	}
+
+	if err := validatePassword(in.NewPassword); err != nil {
+		return err
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), s.bcryptCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+
+	return s.repo.UpdatePassword(ctx, user.ID, string(hash))
 }
 
 // issueRefreshToken creates a session row and returns the raw token for the

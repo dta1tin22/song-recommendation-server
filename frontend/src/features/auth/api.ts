@@ -56,6 +56,32 @@ async function postJSON<T>(path: string, body: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
+/**
+ * Bearer-authenticated POST. Kept separate from `postJSON` because some
+ * authenticated endpoints answer 204 and have no JSON body to parse.
+ */
+async function postWithAuth(
+  path: string,
+  body: unknown,
+  accessToken: string,
+): Promise<Response> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+
+  return response;
+}
+
 /** The API accepts either form in the `username` wire field. */
 export type LoginInput = {
   /** A username or an email address. */
@@ -89,4 +115,29 @@ export async function logoutSession(refreshToken: string): Promise<void> {
     body: JSON.stringify({ refresh_token: refreshToken }),
     cache: "no-store",
   });
+}
+
+export type ChangePasswordInput = {
+  currentPassword: string;
+  newPassword: string;
+};
+
+/**
+ * Replaces the signed-in user's password.
+ *
+ * Answers 204 and deliberately does not rotate or revoke tokens: the current
+ * session and every other device stay signed in until their own tokens expire.
+ */
+export async function changePassword(
+  accessToken: string,
+  input: ChangePasswordInput,
+): Promise<void> {
+  await postWithAuth(
+    "/auth/password",
+    {
+      current_password: input.currentPassword,
+      new_password: input.newPassword,
+    },
+    accessToken,
+  );
 }

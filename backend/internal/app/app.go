@@ -16,9 +16,15 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
 )
 
 func Run(cfg *config.Config) {
+	// Before the pool is opened, so pgx decodes timestamptz into this location.
+	if err := timezone.Configure(); err != nil {
+		log.Fatalf("Load time zone %s: %v", timezone.Zone, err)
+	}
+
 	ctx := context.Background()
 	dbPool := postgres.NewPool(ctx, cfg.DBUrl)
 	defer dbPool.Close()

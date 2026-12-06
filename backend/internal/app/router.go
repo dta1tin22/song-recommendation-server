@@ -32,6 +32,14 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
 			authHandler.Routes(r)
+
+			// Session-bound endpoints share the subtree but not the public
+			// credentials: exactly one bearer token opens this group.
+			r.Group(func(r chi.Router) {
+				r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+				authHandler.ProtectedRoutes(r)
+			})
+
 			// Public by design: Google cannot send a JWT. The signed state
 			// cookie plus PKCE protects the callback.
 			r.Route("/google", func(r chi.Router) {

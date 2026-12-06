@@ -23,6 +23,10 @@ type UserRepository interface {
 
 	// RecordSuccessfulLogin clears throttle state and stamps last_login_at.
 	RecordSuccessfulLogin(ctx context.Context, userID int64) error
+
+	// UpdatePassword replaces the stored hash and clears the throttle state.
+	// It returns ErrUserNotFound when the row no longer exists.
+	UpdatePassword(ctx context.Context, userID int64, passwordHash string) error
 }
 
 // RefreshTokenRepository is the persistence contract for refresh-token sessions.

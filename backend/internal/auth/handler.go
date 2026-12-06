@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/identity"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -20,12 +21,20 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// Routes registers the auth endpoints on the supplied (already scoped) router.
+// Routes registers the public auth endpoints on the supplied (already scoped)
+// router.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/register", h.Register)
 	r.Post("/login", h.Login)
 	r.Post("/refresh", h.Refresh)
 	r.Post("/logout", h.Logout)
+}
+
+// ProtectedRoutes registers the endpoints that require a bearer token. The
+// router mounts this group behind auth.RequireAuth; the handler still treats a
+// missing identity as a wiring bug and answers 401 rather than trusting it.
+func (h *Handler) ProtectedRoutes(r chi.Router) {
+	r.Post("/password", h.ChangePassword)
 }
 
 type registerRequest struct {
@@ -45,6 +54,11 @@ type loginRequest struct {
 // solely by possession of a refresh token.
 type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
+}
+
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
 }
 
 // UserResponse is an explicit view of a user. Building a dedicated struct (rather
@@ -185,6 +199,33 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := h.svc.Logout(r.Context(), req.RefreshToken); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusNoContent, nil)
+}
+
+// ChangePassword handles POST /password. The caller is authenticated by the
+// bearer token only; the current password in the body proves account ownership.
+// No tokens are minted or revoked, so every existing session stays signed in.
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	userID, ok := identity.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+
+	var req changePasswordRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+
+	if err := h.svc.ChangePassword(r.Context(), userID, ChangePasswordInput{
+		CurrentPassword: req.CurrentPassword,
+		NewPassword:     req.NewPassword,
+	}); err != nil {
 		writeAuthError(w, err)
 		return
 	}

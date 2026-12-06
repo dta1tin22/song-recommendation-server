@@ -8,8 +8,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/identity"
 )
 
 // --- logout handler --------------------------------------------------------
@@ -188,6 +190,97 @@ func TestLogoutHandlerReportsRepositoryFailure(t *testing.T) {
 	svc := newService(&fakeUserRepository{}, tokens)
 
 	rec := postLogout(t, svc, `{"refresh_token":"some-token"}`)
+
+	assertErrorCode(t, rec, http.StatusInternalServerError, "internal_error")
+}
+
+// --- change password handler -----------------------------------------------
+
+// postChangePassword invokes the handler directly. withIdentity mirrors the
+// context RequireAuth would have populated; without it the handler must answer
+// 401 instead of trusting a zero user ID.
+func postChangePassword(t *testing.T, svc *auth.Service, withIdentity bool, body string) *httptest.ResponseRecorder {
+	t.Helper()
+
+	handler := auth.NewHandler(svc)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/password", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if withIdentity {
+		req = req.WithContext(identity.WithUserID(req.Context(), 42))
+	}
+	rec := httptest.NewRecorder()
+
+	handler.ChangePassword(rec, req)
+	return rec
+}
+
+func TestChangePasswordHandlerUpdatesHash(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, true,
+		`{"current_password":"`+testPassword+`","new_password":"a brand new password"}`)
+
+	assertNoContent(t, rec)
+	if users.updatePasswordCalls != 1 {
+		t.Fatalf("password updated %d times, want 1", users.updatePasswordCalls)
+	}
+}
+
+func TestChangePasswordHandlerMissingIdentity(t *testing.T) {
+	svc := newService(&fakeUserRepository{user: newUser(t, testPassword)}, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, false,
+		`{"current_password":"`+testPassword+`","new_password":"a brand new password"}`)
+
+	assertErrorCode(t, rec, http.StatusUnauthorized, "unauthorized")
+}
+
+func TestChangePasswordHandlerWrongCurrentPassword(t *testing.T) {
+	svc := newService(&fakeUserRepository{user: newUser(t, testPassword)}, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, true,
+		`{"current_password":"not-the-password","new_password":"a brand new password"}`)
+
+	assertErrorCode(t, rec, http.StatusUnauthorized, "invalid_credentials")
+}
+
+func TestChangePasswordHandlerLockedAccount(t *testing.T) {
+	user := newUser(t, testPassword)
+	lockUntil(t, user, time.Now().Add(10*time.Minute))
+	svc := newService(&fakeUserRepository{user: user}, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, true,
+		`{"current_password":"`+testPassword+`","new_password":"a brand new password"}`)
+
+	assertErrorCode(t, rec, http.StatusLocked, "account_locked")
+}
+
+func TestChangePasswordHandlerRejectsInvalidNewPassword(t *testing.T) {
+	svc := newService(&fakeUserRepository{user: newUser(t, testPassword)}, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, true,
+		`{"current_password":"`+testPassword+`","new_password":"short"}`)
+
+	assertErrorCode(t, rec, http.StatusBadRequest, "invalid_input")
+}
+
+func TestChangePasswordHandlerRejectsUnknownField(t *testing.T) {
+	svc := newService(&fakeUserRepository{user: newUser(t, testPassword)}, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, true,
+		`{"current_password":"`+testPassword+`","new_password":"a brand new password","unexpected":true}`)
+
+	assertErrorCode(t, rec, http.StatusBadRequest, "invalid_body")
+}
+
+func TestChangePasswordHandlerReportsRepositoryFailure(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	users.updatePasswordErr = errors.New("update failed")
+	svc := newService(users, newFakeRefreshRepository())
+
+	rec := postChangePassword(t, svc, true,
+		`{"current_password":"`+testPassword+`","new_password":"a brand new password"}`)
 
 	assertErrorCode(t, rec, http.StatusInternalServerError, "internal_error")
 }
