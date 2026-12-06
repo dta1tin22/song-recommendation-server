@@ -56,6 +56,21 @@ async function postJSON<T>(path: string, body: unknown): Promise<T> {
   return (await response.json()) as T;
 }
 
+/** The API accepts either form in the `username` wire field. */
+export type LoginInput = {
+  /** A username or an email address. */
+  identifier: string;
+  password: string;
+};
+
+/** Password sign-in. Returns the same payload as the Google exchange. */
+export function login(input: LoginInput): Promise<LoginResult> {
+  return postJSON<LoginResult>("/auth/login", {
+    username: input.identifier,
+    password: input.password,
+  });
+}
+
 /** Trades the one-time code from /auth/callback for a session. */
 export function exchangeGoogleCode(code: string): Promise<LoginResult> {
   return postJSON<LoginResult>("/auth/google/exchange", { code });

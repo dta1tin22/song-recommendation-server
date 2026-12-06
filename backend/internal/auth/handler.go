@@ -34,9 +34,11 @@ type registerRequest struct {
 	Password string `json:"password"`
 }
 
+// loginRequest keeps the wire field named "username" for compatibility, but its
+// value may be either a username or an email address.
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Identifier string `json:"username"`
+	Password   string `json:"password"`
 }
 
 // refreshRequest is shared by /refresh and /logout: both authenticate the caller
@@ -136,10 +138,10 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := h.svc.Login(r.Context(), LoginInput{
-		Username:  req.Username,
-		Password:  req.Password,
-		UserAgent: r.UserAgent(),
-		IPAddress: clientIP(r),
+		Identifier: req.Identifier,
+		Password:   req.Password,
+		UserAgent:  r.UserAgent(),
+		IPAddress:  clientIP(r),
 	})
 	if err != nil {
 		writeAuthError(w, err)

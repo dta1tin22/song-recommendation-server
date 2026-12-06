@@ -1,13 +1,31 @@
 import { BadgeCheck, LogOut, Pencil, Save } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router";
 
+import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/features/auth/auth-context";
 
 export function ProfileSecurityCard() {
   const [displayName, setDisplayName] = useState("Alex Thorne");
   const [email, setEmail] = useState("alex.thorne@archive.audio");
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const { signOut } = useAuth();
+  const navigate = useNavigate();
+
+  function handleSignOut() {
+    if (isSigningOut) return;
+
+    setIsSigningOut(true);
+    // signOut clears local state synchronously; the revoke continues in the
+    // background. Navigate immediately so RequireAuth never renders /account
+    // as anonymous and bounces us to /login first.
+    void signOut();
+    navigate(PATHS.home, { replace: true });
+  }
 
   return (
     <section className="flex flex-col rounded-lg border border-border bg-background p-6 shadow-sm">
@@ -126,10 +144,13 @@ export function ProfileSecurityCard() {
             type="button"
             variant="link"
             size="sm"
+            onClick={handleSignOut}
+            disabled={isSigningOut}
+            aria-live="polite"
             className="h-auto gap-1.5 p-0 text-muted-foreground hover:text-destructive"
           >
             <LogOut aria-hidden="true" className="size-4" />
-            Sign Out of Cosine
+            {isSigningOut ? "Signing out…" : "Sign Out of Cosine"}
           </Button>
           <Button type="submit" className="gap-2">
             <Save aria-hidden="true" className="size-4" />

@@ -41,8 +41,9 @@ type RegisterInput struct {
 }
 
 type LoginInput struct {
-	Username string
-	Password string
+	// Identifier is either the account's username or its email address.
+	Identifier string
+	Password   string
 
 	// UserAgent and IPAddress are recorded on the issued refresh token for audit.
 	// Both are optional; empty values are stored as NULL.
@@ -88,8 +89,9 @@ type Service struct {
 	refreshTTL time.Duration
 	bcryptCost int
 
-	// dummyHash is compared against when a username does not exist, so a failed
-	// login costs roughly the same whether or not the account is real.
+	// dummyHash is compared against when an identifier does not resolve to an
+	// account, so a failed login costs roughly the same whether or not the
+	// account is real.
 	dummyHash []byte
 }
 
@@ -114,7 +116,7 @@ func NewService(repo UserRepository, refresh RefreshTokenRepository, jwtSecret s
 // Register validates the input, hashes the password and persists a new user
 // with the 'user' role. Role is never taken from the request.
 func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error) {
-	username := normalizeUsername(in.Username)
+	username := normalizeIdentifier(in.Username)
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	password := in.Password // never trimmed: spaces are significant
 
@@ -150,15 +152,16 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error)
 }
 
 // Login verifies credentials, applies the brute-force throttle and issues an
-// access token plus a refresh token. Password and existence failures share
+// access token plus a refresh token. The identifier may be the account's
+// username or its email address. Password and existence failures share
 // ErrInvalidCredentials; only a locked account is reported distinctly.
 func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
-	username := normalizeUsername(in.Username)
-	if username == "" || in.Password == "" {
-		return nil, fmt.Errorf("%w: username and password are required", ErrInvalidInput)
+	identifier := normalizeIdentifier(in.Identifier)
+	if identifier == "" || in.Password == "" {
+		return nil, fmt.Errorf("%w: username or email and password are required", ErrInvalidInput)
 	}
 
-	user, err := s.repo.GetUserByUsername(ctx, username)
+	user, err := s.repo.GetUserByIdentifier(ctx, identifier)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			s.compareDummy(in.Password)
@@ -417,8 +420,11 @@ func (s *Service) comparePassword(user *User, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) == nil
 }
 
-func normalizeUsername(username string) string {
-	return strings.ToLower(strings.TrimSpace(username))
+// normalizeIdentifier lower-cases and trims a username or email address.
+// Registration stores both columns lower-case, so the same normalisation makes
+// either form match at login.
+func normalizeIdentifier(identifier string) string {
+	return strings.ToLower(strings.TrimSpace(identifier))
 }
 
 // nullableString converts an optional audit value into the pointer form the model

@@ -22,6 +22,16 @@ import type { LoginResult, RefreshResult } from "./types/auth.types";
  */
 let refreshPromise: Promise<RefreshResult | null> | null = null;
 
+/**
+ * Bumped by signIn and signOut. A refresh or restore that started before the
+ * bump must not put the session back into "authenticated" when it resolves.
+ *
+ * Monotonic on purpose: resetting would let a stale refresh match a later epoch
+ * and sign the user back in. It only restarts when this module is re-evaluated
+ * (reload/HMR), which also discards every pending promise.
+ */
+let sessionGeneration = 0;
+
 function refreshOnce(): Promise<RefreshResult | null> {
   if (refreshPromise) {
     return refreshPromise;
@@ -70,10 +80,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    const generation = sessionGeneration;
     let cancelled = false;
 
     void refreshOnce().then((result) => {
-      if (cancelled) return;
+      if (cancelled || generation !== sessionGeneration) return;
 
       if (!result) {
         clearStoredUser();
@@ -91,30 +102,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback((result: LoginResult) => {
+    // Invalidate any refresh that was started before this newer sign-in.
+    sessionGeneration++;
     writeRefreshToken(result.refresh_token);
     writeStoredUser(result.user);
     setState({ accessToken: result.token, user: result.user, status: "authenticated" });
   }, []);
 
   const signOut = useCallback(async () => {
-    const token = readRefreshToken();
+    // A refresh that is already in flight must not restore the session after we
+    // clear it below.
+    sessionGeneration++;
 
+    const inFlight = refreshPromise;
+    const currentToken = readRefreshToken();
+
+    // Clear locally first: the header switches to "Log In" immediately, and
+    // sign-out still works when the network is unavailable.
     clearRefreshToken();
     clearStoredUser();
     setState(ANONYMOUS);
 
-    if (token) {
-      // Best effort: the local session is already gone either way.
-      try {
-        await logoutSession(token);
-      } catch {
-        // Ignore network failures; the refresh token expires on its own.
+    try {
+      if (inFlight) {
+        // The token we just held is being spent by the rotation. Wait for the
+        // replacement and revoke that one instead.
+        const rotated = await inFlight; // null when the refresh failed
+        if (!rotated) return;
+
+        // refreshOnce wrote the new token back after our clear; drop it unless
+        // a newer sign-in has already replaced it.
+        if (readRefreshToken() === rotated.refresh_token) {
+          clearRefreshToken();
+        }
+        await logoutSession(rotated.refresh_token);
+      } else if (currentToken) {
+        // Best effort: the local session is already gone either way.
+        await logoutSession(currentToken);
       }
+    } catch {
+      // Ignore network failures; the refresh token expires on its own.
     }
   }, []);
 
   const refresh = useCallback(async () => {
+    const generation = sessionGeneration;
     const result = await refreshOnce();
+
+    // The user signed out (or in) while the rotation was in flight.
+    if (generation !== sessionGeneration) return false;
 
     if (!result) {
       clearStoredUser();

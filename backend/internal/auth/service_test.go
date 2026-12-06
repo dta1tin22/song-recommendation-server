@@ -50,8 +50,8 @@ type fakeUserRepository struct {
 
 func (f *fakeUserRepository) CreateUser(context.Context, *auth.User) error { return nil }
 
-func (f *fakeUserRepository) GetUserByUsername(_ context.Context, username string) (*auth.User, error) {
-	if f.user == nil || f.user.Username != username {
+func (f *fakeUserRepository) GetUserByIdentifier(_ context.Context, identifier string) (*auth.User, error) {
+	if f.user == nil || (f.user.Username != identifier && f.user.Email != identifier) {
 		return nil, auth.ErrUserNotFound
 	}
 	return f.user, nil
@@ -183,7 +183,7 @@ func lockUntil(t *testing.T, user *auth.User, when time.Time) {
 
 func login(t *testing.T, svc *auth.Service, password string) (*auth.Result, error) {
 	t.Helper()
-	return svc.Login(context.Background(), auth.LoginInput{Username: "alice", Password: password})
+	return svc.Login(context.Background(), auth.LoginInput{Identifier: "alice", Password: password})
 }
 
 func parseRegisteredClaims(t *testing.T, raw string) *jwt.RegisteredClaims {
@@ -308,13 +308,55 @@ func TestLoginUnknownUserIsIndistinguishable(t *testing.T) {
 	}
 }
 
+// TestLoginAcceptsEmailIdentifier proves the same account can sign in with
+// either identifier, and that the email form is normalised (trim + lower-case)
+// before lookup just like a username.
+func TestLoginAcceptsEmailIdentifier(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	tokens := newFakeRefreshRepository()
+	svc := newService(users, tokens)
+
+	res, err := svc.Login(context.Background(), auth.LoginInput{
+		Identifier: "  Alice@Example.COM ",
+		Password:   testPassword,
+	})
+	if err != nil {
+		t.Fatalf("login by email: %v", err)
+	}
+	if res.User.Email != "alice@example.com" {
+		t.Fatalf("logged in as %q, want alice@example.com", res.User.Email)
+	}
+	if users.successCalls != 1 || len(tokens.creates) != 1 {
+		t.Fatal("email login must follow the same success path as username login")
+	}
+}
+
+// TestLoginWrongPasswordViaEmailStillThrottles makes sure email login is not a
+// way around the account-level lockout: the row found by email is the same row
+// the throttle is recorded against.
+func TestLoginWrongPasswordViaEmailStillThrottles(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+
+	_, err := svc.Login(context.Background(), auth.LoginInput{
+		Identifier: "alice@example.com",
+		Password:   "wrong-password",
+	})
+	if !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("want ErrInvalidCredentials, got %v", err)
+	}
+	if users.failedLoginCalls != 1 {
+		t.Fatalf("failed_login recorded %d times, want 1", users.failedLoginCalls)
+	}
+}
+
 func TestLoginEmptyInput(t *testing.T) {
 	svc := newService(&fakeUserRepository{}, newFakeRefreshRepository())
 
 	for _, in := range []auth.LoginInput{
-		{Username: "", Password: "x"},
-		{Username: "alice", Password: ""},
-		{Username: "  ", Password: "x"},
+		{Identifier: "", Password: "x"},
+		{Identifier: "alice", Password: ""},
+		{Identifier: "  ", Password: "x"},
 	} {
 		if _, err := svc.Login(context.Background(), in); !errors.Is(err, auth.ErrInvalidInput) {
 			t.Fatalf("want ErrInvalidInput for %+v, got %v", in, err)
@@ -347,10 +389,10 @@ func TestLoginIssuesHashedRefreshToken(t *testing.T) {
 	svc := newService(users, tokens)
 
 	res, err := svc.Login(context.Background(), auth.LoginInput{
-		Username:  "ALICE ",
-		Password:  testPassword,
-		UserAgent: "test-agent/1.0",
-		IPAddress: "203.0.113.7",
+		Identifier: "ALICE ",
+		Password:   testPassword,
+		UserAgent:  "test-agent/1.0",
+		IPAddress:  "203.0.113.7",
 	})
 	if err != nil {
 		t.Fatalf("login: %v", err)
@@ -402,7 +444,7 @@ func TestLoginOmitsBlankAuditColumns(t *testing.T) {
 	tokens := newFakeRefreshRepository()
 	svc := newService(users, tokens)
 
-	if _, err := svc.Login(context.Background(), auth.LoginInput{Username: "alice", Password: testPassword}); err != nil {
+	if _, err := svc.Login(context.Background(), auth.LoginInput{Identifier: "alice", Password: testPassword}); err != nil {
 		t.Fatalf("login: %v", err)
 	}
 
@@ -418,11 +460,11 @@ func TestLoginAccessTokensHaveUniqueJTI(t *testing.T) {
 	svc := newService(users, tokens)
 
 	ctx := context.Background()
-	first, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	first, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("first login: %v", err)
 	}
-	second, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	second, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("second login: %v", err)
 	}
@@ -496,7 +538,7 @@ func TestRefreshRotatesToken(t *testing.T) {
 	svc := newService(users, tokens)
 	ctx := context.Background()
 
-	first, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword, UserAgent: "agent", IPAddress: "203.0.113.7"})
+	first, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword, UserAgent: "agent", IPAddress: "203.0.113.7"})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -549,7 +591,7 @@ func TestRefreshRejectsReplayedToken(t *testing.T) {
 	svc := newService(users, newFakeRefreshRepository())
 	ctx := context.Background()
 
-	first, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	first, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -657,7 +699,7 @@ func TestLogoutDeletesSessionAndIsIdempotent(t *testing.T) {
 	svc := newService(users, tokens)
 	ctx := context.Background()
 
-	res, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	res, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}

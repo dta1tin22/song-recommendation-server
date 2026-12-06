@@ -270,10 +270,15 @@ Content-Type: application/json
 | --- | --- | --- |
 | Failed attempts before lock | **5** | `internal/auth/lockout.go` |
 | Lock duration | **15 minutes** | `internal/auth/lockout.go` |
-| Scope | Per **account** (username), not per IP or device | `users.failed_logins`, `users.locked_until` |
+| Scope | Per **account** (the matched user row), not per IP or device | `users.failed_logins`, `users.locked_until` |
 
 These are compile-time constants, not `.env` settings. Changing them requires a code
 change and a redeploy.
+
+`/login` treats the `username` field as an identifier and matches it against
+`users.username` **or** `users.email`. Usernames cannot contain `@` (registration
+rejects it) and a valid email always does, so the two forms can never collide, and
+the same account lockout applies whichever form is used.
 
 ### 2.2 Attempt by attempt
 
@@ -312,7 +317,7 @@ Content-Type: application/json
   header**. The backend intentionally withholds all three so the response cannot be
   used to time the window.
 - `423` is the one deliberate exception to "all auth failures look alike". Every
-  other failure is a generic `401`; `423` does reveal that the username exists.
+  other failure is a generic `401`; `423` does reveal that the account exists.
 - Only a *login* returns `423`. Refresh and API-key failures never do.
 
 ### 2.4 When the lock resets
@@ -326,7 +331,7 @@ Content-Type: application/json
    4 failures is not a lock.
 4. **Attempts made during an active lock do not extend it.** The window ends 15
    minutes after the lock was set, regardless of how many times the user retries.
-5. **Unknown usernames never lock** — there is no row to count against. They always
+5. **Unknown identifiers never lock** — there is no row to count against. They always
    return `401 invalid_credentials`.
 6. **Inactive accounts** (`is_active = false`) return `401 invalid_credentials` even
    with the correct password; their failed attempts still increment the counter,
@@ -352,12 +357,12 @@ Content-Type: application/json
 
 | Cause | Response | Reason |
 | --- | --- | --- |
-| Unknown username | `401 invalid_credentials` | No account enumeration |
+| Unknown identifier (username or email) | `401 invalid_credentials` | No account enumeration |
 | Wrong password | `401 invalid_credentials` | Same body, same timing |
 | Inactive account | `401 invalid_credentials` | Same body |
 | Account locked | `423 account_locked` | Deliberate exception, worth the disclosure |
 
-Timing is equalised on purpose: an unknown username still costs one bcrypt
+Timing is equalised on purpose: an unknown identifier still costs one bcrypt
 comparison against a dummy hash, and the locked path still costs one bcrypt
 comparison against the real hash. Response time therefore leaks neither existence
 nor lock state.

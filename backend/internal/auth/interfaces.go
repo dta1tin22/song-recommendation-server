@@ -10,7 +10,11 @@ import (
 // database, and so the pgx implementation stays swappable.
 type UserRepository interface {
 	CreateUser(ctx context.Context, user *User) error
-	GetUserByUsername(ctx context.Context, username string) (*User, error)
+
+	// GetUserByIdentifier matches either the username or the email column. Both
+	// are stored lower-case, so the service normalises the identifier first.
+	GetUserByIdentifier(ctx context.Context, identifier string) (*User, error)
+
 	GetUserByID(ctx context.Context, id int64) (*User, error)
 
 	// RecordFailedLogin applies the brute-force throttle policy supplied by the

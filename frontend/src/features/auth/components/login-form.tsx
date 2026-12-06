@@ -1,9 +1,11 @@
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
-import { useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useState, type FormEvent } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
+import { ApiError, login } from "@/features/auth/api";
+import { useAuth } from "@/features/auth/auth-context";
 import { GoogleButton } from "@/features/auth/components/google-button";
 import type { GoogleErrorCode } from "@/features/auth/types/auth.types";
 
@@ -27,13 +29,40 @@ function googleErrorMessage(raw: string | null): string | null {
 }
 
 export function LoginForm() {
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
   const [searchParams] = useSearchParams();
+  const { signIn } = useAuth();
+  const navigate = useNavigate();
 
   const googleError = googleErrorMessage(searchParams.get("error"));
+  const displayError = error ?? googleError;
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    setSubmitting(true);
+
+    try {
+      const result = await login({ identifier, password });
+      signIn(result);
+      navigate(PATHS.home);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === "account_locked") {
+        setError("Too many failed attempts. This account is temporarily locked — try again later.");
+      } else if (err instanceof ApiError && err.code === "invalid_credentials") {
+        setError("Invalid username/email or password.");
+      } else {
+        setError("Sign-in failed. Please try again.");
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }
 
   return (
     <div className="w-full max-w-[420px] rounded-lg border border-border bg-background p-7 shadow-sm">
@@ -41,12 +70,12 @@ export function LoginForm() {
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Log In</h1>
       </div>
 
-      {googleError ? (
+      {displayError ? (
         <p
           role="alert"
           className="mb-4 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
         >
-          {googleError}
+          {displayError}
         </p>
       ) : null}
 
@@ -58,20 +87,20 @@ export function LoginForm() {
         <span className="h-px flex-1 bg-border" />
       </div>
 
-      <form className="space-y-4" onSubmit={(event) => event.preventDefault()}>
+      <form className="space-y-4" onSubmit={handleSubmit}>
         <div className="space-y-1.5">
-          <label className="block text-sm font-medium text-foreground" htmlFor="email">
-            Email
+          <label className="block text-sm font-medium text-foreground" htmlFor="identifier">
+            Username or email
           </label>
           <input
-            id="email"
-            name="email"
-            type="email"
-            autoComplete="email"
+            id="identifier"
+            name="username"
+            type="text"
+            autoComplete="username"
             required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="name@archive.audio"
+            value={identifier}
+            onChange={(event) => setIdentifier(event.target.value)}
+            placeholder="alice or alice@example.com"
             className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           />
         </div>
@@ -132,8 +161,8 @@ export function LoginForm() {
         </div>
 
         <div className="pt-2">
-          <Button type="submit" className="w-full gap-2">
-            Log In
+          <Button type="submit" className="w-full gap-2" disabled={submitting}>
+            {submitting ? "Signing in…" : "Log In"}
             <ArrowRight aria-hidden="true" className="size-4" />
           </Button>
         </div>

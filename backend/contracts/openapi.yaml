@@ -227,9 +227,12 @@ paths:
         server-side only as a SHA-256 hash. Its lifetime defaults to 168 hours.
 
         Every authentication failure returns the same `401` response, so the API
-        never reveals whether a username exists or whether an account is
-        inactive. The single deliberate exception is `423` for a locked account,
-        which is accepted in exchange for clearer client behaviour.
+        never reveals whether an account exists or whether it is inactive. The
+        single deliberate exception is `423` for a locked account, which is
+        accepted in exchange for clearer client behaviour.
+
+        The `username` field accepts either a username or an email address. The
+        field name is kept for compatibility; there is no separate email field.
       requestBody:
         required: true
         description: |
@@ -242,6 +245,10 @@ paths:
               valid:
                 value:
                   username: alice
+                  password: password123
+              validEmail:
+                value:
+                  username: alice@example.com
                   password: password123
       responses:
         '200':
@@ -1127,7 +1134,10 @@ components:
       properties:
         username:
           type: string
-          description: Case-insensitive; lower-cased by the server before lookup.
+          description: |
+            A username **or** an email address. Case-insensitive; trimmed and
+            lower-cased by the server before lookup. The historical field name
+            is kept for compatibility — there is no separate `email` field.
           example: alice
         password:
           type: string

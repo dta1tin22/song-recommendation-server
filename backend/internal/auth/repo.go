@@ -63,16 +63,20 @@ const UserColumns = `id, username, email, COALESCE(password_hash, '') AS passwor
 		       email_verified, failed_logins, locked_until, last_login_at,
 		       created_at, updated_at`
 
-// GetUserByUsername returns the user with the given username by exact match.
+// GetUserByIdentifier returns the user whose username or email matches the
+// given identifier. Usernames cannot contain '@' (see validateUsername) and a
+// valid email always does, so one identifier can never match two different rows.
+// Both columns are stored lower-case; the service normalises the identifier.
 // It returns ErrUserNotFound when no row matches.
-func (r *PostgresUserRepository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
+func (r *PostgresUserRepository) GetUserByIdentifier(ctx context.Context, identifier string) (*User, error) {
 	const query = `
 		SELECT ` + UserColumns + `
 		FROM users
-		WHERE username = $1
+		WHERE username = $1 OR email = $1
+		LIMIT 1
 	`
 
-	user, err := ScanUser(r.pool.QueryRow(ctx, query, username))
+	user, err := ScanUser(r.pool.QueryRow(ctx, query, identifier))
 	if err != nil {
 		return nil, err
 	}

@@ -8,7 +8,7 @@ import { AuthProvider } from "@/features/auth/auth-provider";
 const App = () => {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <BrowserRouter useTransitions={false}>
         <TopBar />
         <main className="min-h-[calc(100vh-3.5rem)] bg-background pt-14">
           <AppRouter />

@@ -102,6 +102,16 @@ Content-Type: application/json
 }
 
 ###
+# Logout (repeat, same token) -> 204 No Content
+# Idempotent: the row is already gone, and the answer must not reveal that.
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+{
+  "refresh_token": "{{refreshToken}}"
+}
+
+###
 # Revoke API Key -> 204 No Content
 # Needs the Create API Key block to have run (for {{keyId}}).
 DELETE {{baseUrl}}/api-keys/{{keyId}}
