@@ -63,6 +63,15 @@ type TrackSuggestionDTO struct {
 	ArtistDisplay string `json:"artistDisplay"`
 }
 
+// GenreDTO is one genre tag of the catalog. Name is the stored "Group---Label"
+// form, which is also the value the search accepts.
+type GenreDTO struct {
+	Name       string `json:"name"`
+	Group      string `json:"group"`
+	Label      string `json:"label"`
+	TrackCount int    `json:"trackCount"`
+}
+
 // TrackDetailDTO is the single-track view. Embedding TrackSummaryDTO mirrors
 // the TypeScript "extends" relationship: encoding/json promotes the embedded
 // fields, so the JSON is flat.

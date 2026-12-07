@@ -125,6 +125,14 @@ func (r *MockRepository) GetSimilarTracks(_ context.Context, seed TrackSeedInput
 	return tracks, nil
 }
 
+// ListGenres returns a fixed pair: the mock tracks carry no tags.
+func (r *MockRepository) ListGenres(_ context.Context) ([]GenreDTO, error) {
+	return []GenreDTO{
+		{Name: "Electronic---Ambient", TrackCount: 2},
+		{Name: "Electronic---IDM", TrackCount: 1},
+	}, nil
+}
+
 // RandomTrackID picks one of the mock tracks.
 func (r *MockRepository) RandomTrackID(_ context.Context) (int64, error) {
 	return mockTracks[rand.IntN(len(mockTracks))].ID, nil
@@ -132,8 +140,12 @@ func (r *MockRepository) RandomTrackID(_ context.Context) (int64, error) {
 
 // SearchTracks matches every word of query against the mock titles and artists,
 // in catalog order.
-func (r *MockRepository) SearchTracks(_ context.Context, query string, limit, offset int) ([]TrackSuggestionDTO, error) {
+func (r *MockRepository) SearchTracks(_ context.Context, query, genre string, limit, offset int) ([]TrackSuggestionDTO, error) {
 	tracks := []TrackSuggestionDTO{}
+	// The mock tracks carry no tags, so no genre has members.
+	if genre != "" {
+		return tracks, nil
+	}
 	for _, track := range mockTracks {
 		if len(tracks) >= limit {
 			break

@@ -1326,6 +1326,62 @@ paths:
                       code: internal_error
                       message: internal server error
 
+  /api/v1/genres:
+    get:
+      tags:
+        - Catalog
+      summary: List genres
+      description: |
+        Public. Every genre with at least one member, ordered by name. A track
+        belongs to a genre when it is the track's top tag or scores at least
+        0.1, using the track's latest model version. `trackCount` counts tracks
+        with the same title and artist once. Cacheable for 5 minutes. Shares the
+        search rate limit.
+      security: []
+      responses:
+        '200':
+          description: Genres in use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - genres
+                properties:
+                  genres:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - name
+                        - group
+                        - label
+                        - trackCount
+                      properties:
+                        name:
+                          type: string
+                          example: Electronic---House
+                        group:
+                          type: string
+                          example: Electronic
+                        label:
+                          type: string
+                          example: House
+                        trackCount:
+                          type: integer
+        '429':
+          description: "Search rate limit exceeded (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/search:
     get:
       tags:
@@ -1334,10 +1390,19 @@ paths:
       description: |
         Public. Same matching and order as `/api/v1/search/suggest`, one page at
         a time. The two endpoints share one rate limit.
+
+        With `genre`, only that genre's members are listed, best genre score
+        first, and `q` is optional. An unknown genre gives an empty list.
       security: []
       parameters:
         - name: q
           in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: genre
+          in: query
+          description: A `name` from `/api/v1/genres`.
           schema:
             type: string
             maxLength: 100
@@ -1363,7 +1428,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/SearchTracksResponse'
         '400':
-          description: "`q`, `limit` or `offset` out of range (`invalid_input`)."
+          description: "`q`, `genre`, `limit` or `offset` out of range (`invalid_input`)."
           content:
             application/json:
               schema:

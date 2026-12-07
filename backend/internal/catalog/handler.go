@@ -22,7 +22,7 @@ const (
 	similarPerIP       = 120
 	similarLimitWindow = time.Minute
 
-	// Suggestions, result pages and random picks share one budget. The search box calls as the
+	// Suggestions, result pages, genre lists and random picks share one budget. The search box calls as the
 	// user types, so it is larger.
 	suggestPerIP       = 300
 	suggestLimitWindow = time.Minute
@@ -47,11 +47,12 @@ func NewHandler(svc *Service) *Handler {
 
 // Routes registers the catalog paths relative to their mount point. Track
 // metadata lives in the track package; this handler owns the similar-track
-// lookup, track search and the random pick.
+// lookup, track search, the genre list and the random pick.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/tracks/similar", h.SimilarTracks)
 	r.Get("/search", h.SearchTracks)
 	r.Get("/tracks/random", h.RandomTrack)
+	r.Get("/genres", h.ListGenres)
 	r.Get("/search/suggest", h.SuggestTracks)
 }
 
@@ -147,7 +148,7 @@ func (h *Handler) SuggestTracks(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, suggestTracksResponse{Tracks: tracks})
 }
 
-// SearchTracks handles GET /api/v1/search?q=&limit=&offset=.
+// SearchTracks handles GET /api/v1/search?q=&genre=&limit=&offset=.
 func (h *Handler) SearchTracks(w http.ResponseWriter, r *http.Request) {
 	if !h.allowSearch(w, r) {
 		return
@@ -162,7 +163,7 @@ func (h *Handler) SearchTracks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tracks, hasMore, err := h.svc.SearchTracks(r.Context(), r.URL.Query().Get("q"), limit, offset)
+	tracks, hasMore, err := h.svc.SearchTracks(r.Context(), r.URL.Query().Get("q"), r.URL.Query().Get("genre"), limit, offset)
 	if err != nil {
 		writeCatalogError(w, err)
 		return
@@ -216,6 +217,27 @@ func (h *Handler) RandomTrack(w http.ResponseWriter, r *http.Request) {
 	// A cached answer would make every visit land on the same track.
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, randomTrackResponse{ID: id})
+}
+
+type listGenresResponse struct {
+	Genres []GenreDTO `json:"genres"`
+}
+
+// ListGenres handles GET /api/v1/genres.
+func (h *Handler) ListGenres(w http.ResponseWriter, r *http.Request) {
+	if !h.allowSearch(w, r) {
+		return
+	}
+
+	genres, err := h.svc.ListGenres(r.Context())
+	if err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+
+	// The tags only change when the catalog is re-indexed.
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	httpx.WriteJSON(w, http.StatusOK, listGenresResponse{Genres: genres})
 }
 
 // writeCatalogError maps catalog domain errors onto HTTP status codes. Only

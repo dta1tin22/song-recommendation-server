@@ -159,3 +159,23 @@ func TestRandomTrack(t *testing.T) {
 		t.Errorf("Cache-Control = %q, want no-store", got)
 	}
 }
+
+func TestListGenres(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newCatalogRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/genres", nil))
+
+	want := `{"name":"Electronic---IDM","group":"Electronic","label":"IDM","trackCount":1}`
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("GET /genres = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSearchTracksUnknownGenre(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newCatalogRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?genre=Nope", nil))
+
+	want := `{"tracks":[],"hasMore":false}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("GET /search?genre=Nope = %d %s", rec.Code, rec.Body.String())
+	}
+}

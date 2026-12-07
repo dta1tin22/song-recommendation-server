@@ -767,6 +767,23 @@ and the same rate limit.
 
 ---
 
+## 4e. Genre Flow
+
+`GET /api/v1/genres` is public and returns every genre in use with its track
+count. A track belongs to a genre when it is the track's top tag or scores at
+least 0.1 (latest model version), so one track is usually in several genres.
+
+`GET /api/v1/search?genre=` lists a genre's tracks, best score first.
+
+| Situation | Response |
+| --- | --- |
+| `genre` alone | `200`, the whole genre, paged |
+| `genre` and `q` | `200`, members matching every word, still by genre score |
+| `genre` and punctuation-only `q`, or unknown `genre` | `200`, empty list |
+| `genre` over 100 characters | `400 invalid_input` |
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:
