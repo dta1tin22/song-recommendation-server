@@ -1,6 +1,12 @@
-import type { ApiErrorResponse, TrackMetadata } from "../types/track.types";
+import type {
+  ApiErrorResponse,
+  SimilarTrack,
+  SimilarTracksResponse,
+  TrackMetadata,
+} from "../types/track.types";
 
 const TRACKS_PATH = "/api/v1/tracks";
+const SIMILAR_TRACKS_LIMIT = 100;
 
 export class TrackRequestError extends Error {
   readonly code: string;
@@ -49,4 +55,22 @@ export async function getTrack(
   }
 
   return (await response.json()) as TrackMetadata;
+}
+
+export async function getSimilarTracks(
+  id: string,
+  signal?: AbortSignal,
+): Promise<SimilarTrack[]> {
+  const response = await fetch(`${TRACKS_PATH}/similar`, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ seed: { trackId: Number(id) }, limit: SIMILAR_TRACKS_LIMIT }),
+    signal,
+  });
+
+  if (!response.ok) {
+    throw await toTrackRequestError(response);
+  }
+
+  return ((await response.json()) as SimilarTracksResponse).tracks;
 }

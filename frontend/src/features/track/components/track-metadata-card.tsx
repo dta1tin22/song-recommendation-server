@@ -48,7 +48,7 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
   ];
 
   return (
-    <section className="flex w-full min-w-0 flex-col rounded-lg border border-border bg-background p-6 shadow-sm lg:min-h-0 lg:w-[42%] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain">
+    <section className="flex w-full min-w-0 flex-col rounded-lg border border-border bg-background p-6 shadow-sm">
       <div className="mb-5 flex items-center justify-between">
         <span className="rounded border border-primary/20 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-primary">
           Track
@@ -65,7 +65,7 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
         </div>
       </div>
 
-      <div className="mb-5 min-w-0 text-center lg:text-left">
+      <div className="mb-5 min-w-0 text-center md:text-left">
         <h1
           className="mb-1 line-clamp-3 text-balance break-words text-[22px] font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]"
           title={track.title}
