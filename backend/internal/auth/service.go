@@ -516,6 +516,20 @@ func validateUsername(username string) error {
 	return nil
 }
 
+// ValidateEmail applies the same address rules as registration to an already
+// normalised (trimmed, lower-case) email. Exported so the password-reset feature
+// does not keep a second copy of the rule.
+func ValidateEmail(email string) error {
+	return validateEmail(email)
+}
+
+// ValidatePassword applies the same length rules as registration and
+// change-password. Exported so a reset cannot accept a password that signup
+// would have refused.
+func ValidatePassword(password string) error {
+	return validatePassword(password)
+}
+
 func validateEmail(email string) error {
 	if email == "" || len(email) > maxEmailLen {
 		return fmt.Errorf("%w: email is not a valid address", ErrInvalidInput)
