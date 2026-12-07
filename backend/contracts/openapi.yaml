@@ -47,8 +47,8 @@ info:
       names are snake_case. `releases` comes from `track_release_cover_art` and
       exposes only release title, artist and MBID; cached cover-art data is not
       returned.
-    - `POST /api/v1/tracks/similar` requires a JWT. Its response IDs are JSON
-      strings (`"1"`), because a 64-bit integer cannot be represented losslessly
+    - `POST /api/v1/tracks/similar` is public and rate limited. Its response IDs
+      are JSON strings (`"1"`), because a 64-bit integer cannot be represented losslessly
       in JavaScript. Request IDs (the seed and `exclude_track_ids`) are JSON
       numbers.
     - `matchConfidence` is a recommendation-layer score with no database column.
@@ -94,7 +94,7 @@ tags:
   - name: Tracks
     description: Public track metadata.
   - name: Catalog
-    description: Authenticated similar-track lookups backed by PostgreSQL.
+    description: Public similar-track lookups backed by PostgreSQL.
 
 servers:
   - url: http://localhost:8080
@@ -1188,7 +1188,12 @@ paths:
         ordered by cosine distance to the seed's vector (ascending, i.e. most
         similar first) and `matchConfidence` is `1 - distance`. Candidates are
         ranked within the seed's embedding model version. `exclude_track_ids`,
-        the seed's own `trackId` and `limit` are all honored.
+        the seed's own `trackId` and `limit` are all honored. The search uses an
+        approximate (HNSW) index, so a few of the true nearest tracks can be
+        missed, and a long `exclude_track_ids` list can leave the page short.
+
+        No credential is needed. Each client address may make 120 requests per
+        minute.
 
         Only a seed carrying a `trackId` can be ranked: embeddings are indexed
         per track, so a metadata-only seed returns an empty page. A `trackId`
@@ -1202,8 +1207,7 @@ paths:
         `/api/v1/tracks/similar` is answered as a track-metadata lookup for the
         literal id `similar` and returns `404 not_found`; the other unsupported
         methods return `405 method_not_allowed`.
-      security:
-        - bearerAuth: []
+      security: []
       requestBody:
         required: true
         description: |
@@ -1262,7 +1266,7 @@ paths:
             - `invalid_body` — not a single valid JSON object, an unknown field,
               a field with the wrong type, an empty body, or a body over 1 MiB.
             - `invalid_input` — `seed` is missing or identifies no track;
-              `limit` is outside 1-50; `exclude_track_ids` has more than 200
+              `limit` is outside 1-100; `exclude_track_ids` has more than 200
               entries.
           content:
             application/json:
@@ -1280,9 +1284,7 @@ paths:
                   value:
                     error:
                       code: invalid_input
-                      message: limit must be between 1 and 50
-        '401':
-          $ref: '#/components/responses/Unauthorized'
+                      message: limit must be between 1 and 100
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -1299,6 +1301,18 @@ paths:
                     error:
                       code: payload_too_large
                       message: request body is too large
+        '429':
+          description: More than 120 requests in a minute from one client address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                tooManyRequests:
+                  value:
+                    error:
+                      code: too_many_requests
+                      message: too many requests, try again later
         '500':
           description: Unexpected server or database failure. Details are logged, not returned.
           content:
@@ -2110,11 +2124,11 @@ components:
         limit:
           type: integer
           minimum: 1
-          maximum: 50
+          maximum: 100
           default: 10
           description: |
             Maximum number of tracks to return. Omitted or `0` means the default
-            of 10; values above 50 are rejected rather than clamped.
+            of 10; values above 100 are rejected rather than clamped.
           example: 2
 
     SimilarTracksResponse:

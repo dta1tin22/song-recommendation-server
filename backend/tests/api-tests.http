@@ -107,9 +107,9 @@ POST {{baseUrl}}/tracks/1
 
 ###
 # Similar Tracks: Seed by Track ID -> 200
+# Public: no Authorization header. 120 requests per minute per client address.
 # The seed's own trackId is always excluded, so track 1 is absent here.
 POST {{baseUrl}}/tracks/similar
-Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -123,7 +123,6 @@ Content-Type: application/json
 # Similar Tracks: Metadata Seed + Exclusions -> 200
 # Excludes track 1 and returns at most one track (track 2).
 POST {{baseUrl}}/tracks/similar
-Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -140,7 +139,6 @@ Content-Type: application/json
 # Similar Tracks: Everything Excluded -> 200 {"tracks":[]}
 # An empty page is [] and never null.
 POST {{baseUrl}}/tracks/similar
-Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -153,7 +151,6 @@ Content-Type: application/json
 ###
 # Similar Tracks: Empty Seed -> 400 invalid_input
 POST {{baseUrl}}/tracks/similar
-Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -163,20 +160,18 @@ Content-Type: application/json
 ###
 # Similar Tracks: Limit Above Maximum -> 400 invalid_input
 POST {{baseUrl}}/tracks/similar
-Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
   "seed": {
     "title": "Xtal"
   },
-  "limit": 51
+  "limit": 101
 }
 
 ###
 # Similar Tracks: Unknown Field -> 400 invalid_body
 POST {{baseUrl}}/tracks/similar
-Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {

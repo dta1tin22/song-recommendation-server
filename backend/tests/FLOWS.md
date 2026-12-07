@@ -726,6 +726,24 @@ expire, because `RequireAuth` is stateless.
 
 ---
 
+## 4c. Similar Tracks Flow
+
+`POST /api/v1/tracks/similar` is public: no JWT and no API key.
+
+| Situation | Response |
+| --- | --- |
+| `seed.trackId` of a track with an embedding | `200`, most similar first, never the seed itself |
+| Seed with metadata only (no `trackId`) | `200 {"tracks":[]}` |
+| Unknown `trackId`, or a track without an embedding | `404 not_found` |
+| `limit` omitted / above 100 | 10 tracks / `400 invalid_input` |
+| More than 120 requests per minute from one address | `429 too_many_requests` |
+
+The search uses the HNSW index with `hnsw.ef_search = 200`, so results are
+approximate. A long `exclude_track_ids` list can leave the page shorter than
+`limit`.
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:
@@ -743,7 +761,7 @@ The body shape is always the same:
 | `invalid_reset_token` | 401 | Reset link unknown, used, expired, or its account was deactivated |
 | `invalid_code` | 401 | Google one-time code unknown, expired or already used |
 | `account_disabled` | 403 | Account deactivated before the Google code was exchanged |
-| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, or the hourly password-reset limits |
+| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, 120 similar-track requests per minute, or the hourly password-reset limits |
 | `unauthorized` | 401 | Missing/invalid JWT or API key |
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
 | `not_found` | 404 | Unknown route, or unknown/foreign/revoked key |
