@@ -52,8 +52,8 @@ info:
       in JavaScript. Request IDs (the seed and `exclude_track_ids`) are JSON
       numbers.
     - `matchConfidence` is a recommendation-layer score with no database column.
-      The fallback similar-track lookup returns `0.85` until the matcher and
-      vector engine exist.
+      Similar-track lookups return `1 - cosine distance` between the seed and
+      candidate embeddings, clamped to `0..1`.
     - `POST /tracks/similar` never returns the seed track: a seed carrying
       `trackId` is added to the exclusion set by the server.
 
@@ -92,7 +92,9 @@ tags:
   - name: API Keys
     description: Create, list and revoke API keys for the authenticated user.
   - name: Tracks
-    description: Track metadata, available to authenticated users and guests.
+    description: Public track metadata.
+  - name: Catalog
+    description: Authenticated similar-track lookups backed by PostgreSQL.
 
 servers:
   - url: http://localhost:8080
@@ -1168,6 +1170,148 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/tracks/similar:
+    post:
+      tags:
+        - Catalog
+      summary: Find tracks similar to a seed track
+      operationId: findSimilarTracks
+      description: |
+        Returns tracks similar to `seed`, excluding any ID in
+        `exclude_track_ids` and the seed's own `trackId`.
+
+        The seed travels in the body rather than the path because it can be a
+        catalog ID, plugin-supplied metadata or an AcoustID fingerprint; only a
+        `trackId` would fit in a path parameter.
+
+        Ranking uses the stored L2-normalized track embeddings, so the result is
+        ordered by cosine distance to the seed's vector (ascending, i.e. most
+        similar first) and `matchConfidence` is `1 - distance`. Candidates are
+        ranked within the seed's embedding model version. `exclude_track_ids`,
+        the seed's own `trackId` and `limit` are all honored.
+
+        Only a seed carrying a `trackId` can be ranked: embeddings are indexed
+        per track, so a metadata-only seed returns an empty page. A `trackId`
+        that matches no track, or a track that has no embedding yet, is answered
+        as `404 not_found`.
+
+        At least one of `seed.trackId`, `seed.title`, `seed.primaryMbid` or
+        `seed.acoustidId` must be set.
+
+        Because `/tracks/{id}` also matches this path, a `GET` to
+        `/api/v1/tracks/similar` is answered as a track-metadata lookup for the
+        literal id `similar` and returns `404 not_found`; the other unsupported
+        methods return `405 method_not_allowed`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        description: |
+          Exactly one JSON object, maximum 1 MiB. Unknown fields cause a 400.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimilarTracksRequest'
+            examples:
+              byTrackId:
+                summary: Seed by catalog ID, excluding the seed and one more track
+                value:
+                  seed:
+                    trackId: 1
+                  exclude_track_ids:
+                    - 2
+                  limit: 2
+              byMetadata:
+                summary: Seed by metadata, as an external plugin would
+                value:
+                  seed:
+                    title: Xtal
+                    artistDisplay: Aphex Twin
+                    durationMs: 293000
+      responses:
+        '200':
+          description: |
+            The page of similar tracks. `tracks` is `[]` when every candidate
+            was excluded, never `null`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimilarTracksResponse'
+              examples:
+                page:
+                  value:
+                    tracks:
+                      - id: '2'
+                        primaryMbid: '22222222-2222-4222-8222-222222222222'
+                        title: Windowlicker
+                        artistDisplay: Aphex Twin
+                        primaryAlbum: Windowlicker
+                        durationMs: 363000
+                        matchConfidence: 0.9312
+                      - id: '3'
+                        primaryMbid: '33333333-3333-4333-8333-333333333333'
+                        title: Roygbiv
+                        artistDisplay: Boards of Canada
+                        primaryAlbum: Music Has the Right to Children
+                        durationMs: 151000
+                        matchConfidence: 0.8107
+        '400':
+          description: |
+            The request was rejected.
+
+            - `invalid_body` — not a single valid JSON object, an unknown field,
+              a field with the wrong type, an empty body, or a body over 1 MiB.
+            - `invalid_input` — `seed` is missing or identifies no track;
+              `limit` is outside 1-50; `exclude_track_ids` has more than 200
+              entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                emptySeed:
+                  summary: The seed object identifies no track
+                  value:
+                    error:
+                      code: invalid_input
+                      message: seed must identify a track
+                badLimit:
+                  summary: limit above the maximum
+                  value:
+                    error:
+                      code: invalid_input
+                      message: limit must be between 1 and 50
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: The request body exceeds the 1 MiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                payloadTooLarge:
+                  value:
+                    error:
+                      code: payload_too_large
+                      message: request body is too large
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                internal:
+                  value:
+                    error:
+                      code: internal_error
+                      message: internal server error
+
   /api/v1/tracks/{id}:
     get:
       tags:
@@ -1256,6 +1400,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                internal:
+                  value:
+                    error:
+                      code: internal_error
+                      message: internal server error
 
 components:
   responses:
@@ -1786,9 +1936,8 @@ components:
           maximum: 1
           description: |
             Relevance score between 0 and 1. It is a matcher output with no
-            database column: detail lookups return `0.95` and fallback
-            similar-track lookups return `0.85` until the matcher and vector
-            engine exist.
+            database column: similar-track lookups return `1 - cosine distance`
+            between the seed and candidate embeddings, clamped to `0..1`.
           example: 0.95
 
     TrackDetail:

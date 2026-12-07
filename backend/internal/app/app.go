@@ -19,8 +19,8 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/mail"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
-	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 )
 
 func Run(cfg *config.Config) {

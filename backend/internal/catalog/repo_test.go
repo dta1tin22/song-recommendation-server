@@ -107,33 +107,58 @@ func TestRoundVariantScoreRoundsToTwoDecimals(t *testing.T) {
 	}
 }
 
-// TestToSimilarSummaryConfidence pins the fallback confidence to 0.85 while
-// keeping the shared mapper responsible for the pointer lifting and widening.
-func TestToSimilarSummaryConfidence(t *testing.T) {
-	album := "Selected Ambient Works 85-92"
+// TestNormalizeMatchConfidenceClampsAndRounds guards the contract's 0..1 range
+// against half-precision cosine noise: a near-identical pair can score slightly
+// above 1 and a near-orthogonal one slightly below 0.
+func TestNormalizeMatchConfidenceClampsAndRounds(t *testing.T) {
+	tests := []struct {
+		name       string
+		similarity float64
+		want       float64
+	}{
+		{name: "keeps an ordinary score, rounded to four decimals", similarity: 0.87654321, want: 0.8765},
+		{name: "clamps a half-precision overshoot", similarity: 1.0001, want: 1},
+		{name: "clamps a negative near-orthogonal score", similarity: -0.0002, want: 0},
+		{name: "leaves an exact cosine match at 1", similarity: 1, want: 1},
+	}
 
-	summary := toSimilarSummary(&Track{
-		ID:            1,
-		PrimaryMBID:   "11111111-1111-4111-8111-111111111111",
-		Title:         "Xtal",
-		ArtistDisplay: "Aphex Twin",
-		PrimaryAlbum:  &album,
-		DurationMS:    293000,
-	})
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := normalizeMatchConfidence(tt.similarity); got != tt.want {
+				t.Errorf("normalizeMatchConfidence(%v) = %v, want %v", tt.similarity, got, tt.want)
+			}
+		})
+	}
+}
 
-	if summary.MatchConfidence != 0.85 {
-		t.Errorf("MatchConfidence = %v, want 0.85", summary.MatchConfidence)
+// TestPostgresRepositoryGetSimilarTracksMetadataOnlySeed checks that a seed
+// without a usable TrackID is answered before the pool is touched: a nil pool
+// is safe here because the repository must return an empty page without
+// querying.
+func TestPostgresRepositoryGetSimilarTracksMetadataOnlySeed(t *testing.T) {
+	repo := NewRepository(nil)
+	zero := int64(0)
+
+	tests := []struct {
+		name string
+		seed TrackSeedInput
+	}{
+		{name: "title only", seed: TrackSeedInput{Title: "Xtal", ArtistDisplay: "Aphex Twin"}},
+		{name: "non-positive track id", seed: TrackSeedInput{TrackID: &zero}},
 	}
-	if summary.ID != 1 || summary.Title != "Xtal" || summary.ArtistDisplay != "Aphex Twin" {
-		t.Errorf("summary = %+v, want the source fields copied", summary)
-	}
-	if summary.PrimaryAlbum == nil || *summary.PrimaryAlbum != album {
-		t.Errorf("PrimaryAlbum = %v, want %q", summary.PrimaryAlbum, album)
-	}
-	if summary.PrimaryMBID == nil || *summary.PrimaryMBID == "" {
-		t.Error("PrimaryMBID is nil or empty, want the source MBID as a pointer")
-	}
-	if summary.DurationMS != 293000 {
-		t.Errorf("DurationMS = %d, want 293000", summary.DurationMS)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tracks, err := repo.GetSimilarTracks(context.Background(), tt.seed, []int64{1, 2}, 10)
+			if err != nil {
+				t.Fatalf("GetSimilarTracks: unexpected error: %v", err)
+			}
+			if tracks == nil {
+				t.Fatal("GetSimilarTracks returned nil, want a non-nil slice")
+			}
+			if len(tracks) != 0 {
+				t.Errorf("len(tracks) = %d, want 0", len(tracks))
+			}
+		})
 	}
 }

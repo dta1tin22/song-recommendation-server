@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	pgxvec "github.com/pgvector/pgvector-go/pgx"
 )
 
 // NewPool parses dbUrl, opens a pgx pool with the API's connection limits and
@@ -21,6 +23,9 @@ func NewPool(ctx context.Context, dbUrl string) *pgxpool.Pool {
 
 	config.MaxConns = 10
 	config.MaxConnLifetime = time.Hour
+	config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		return pgxvec.RegisterTypes(ctx, conn)
+	}
 
 	// Make SQL-side rendering (now(), date_trunc, text casts) agree with the
 	// Go process. The binary wire format carries no offset, so this alone does

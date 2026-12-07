@@ -3,6 +3,8 @@ package catalog
 import (
 	"encoding/json"
 	"time"
+
+	"github.com/pgvector/pgvector-go"
 )
 
 // Relation is one entry in a JSONB relations array, e.g.
@@ -143,13 +145,9 @@ type TrackArtist struct {
 }
 
 // TrackEmbedding is one L2-normalized Discogs-EffNet vector for a track.
-//
-// VectorBlob is the raw little-endian IEEE 754 float16 payload (2,560 bytes for
-// dim 1280). It stays as bytes: Go has no float16 primitive, and the producer
-// already normalized the vector, so the API never needs to interpret it.
 type TrackEmbedding struct {
-	TrackID      int64  `json:"track_id"`
-	ModelVersion int16  `json:"model_version"`
-	Dim          int16  `json:"dim"`
-	VectorBlob   []byte `json:"vector_blob"`
+	TrackID      int64               `json:"track_id"`
+	ModelVersion int16               `json:"model_version"`
+	Dim          int16               `json:"dim"`
+	Embedding    pgvector.HalfVector `json:"embedding"`
 }
