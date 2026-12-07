@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
+import { SearchBox } from "@/features/search";
 
 import { SimilarTracksPanel } from "../components/similar-tracks-panel";
 import { StickyColumn } from "../components/sticky-column";
@@ -21,6 +22,8 @@ const TRACK_ID_PATTERN = /^[1-9]\d*$/;
 export function TrackPage() {
   const { id } = useParams<{ id: string }>();
   const isValidId = Boolean(id && TRACK_ID_PATTERN.test(id));
+  const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
 
   // The page itself scrolls, so opening a track from far down the similar list
   // would otherwise keep that offset.
@@ -30,6 +33,19 @@ export function TrackPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-[1120px] flex-col p-6">
+      <div className="mb-5">
+        <SearchBox
+          // Remount on every navigation, even to the same track, so the box
+          // comes back empty with its suggestions closed.
+          key={locationKey}
+          initialQuery=""
+          genre=""
+          onSearch={(query) => {
+            if (query) navigate(`${PATHS.home}?${new URLSearchParams({ q: query })}`);
+          }}
+        />
+      </div>
+
       {isValidId && id ? (
         <TrackLoader key={id} id={id} />
       ) : (
@@ -37,7 +53,7 @@ export function TrackPage() {
           title="Track not found"
           message="No track matches this catalog ID."
           action={
-            <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.search}>
+            <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.home}>
               Back to search
             </Link>
           }
@@ -107,7 +123,7 @@ function TrackLoader({ id }: { id: string }) {
           : state.message
       }
       action={
-        <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.search}>
+        <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.home}>
           Back to search
         </Link>
       }
