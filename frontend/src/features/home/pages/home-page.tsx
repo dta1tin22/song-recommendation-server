@@ -7,8 +7,8 @@ export function HomePage() {
         Archival Similarity Engine
       </h1>
       <p className="mx-auto mb-8 max-w-[460px] text-center text-sm text-muted-foreground">
-        Search artist, track, album to 
-        analyze acoustic and archival similarity.
+        Search a track or artist to find
+        acoustically similar tracks.
       </p>
       <MainSearch />
     </div>

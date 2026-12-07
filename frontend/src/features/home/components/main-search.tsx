@@ -1,36 +1,18 @@
 import { ArrowRight, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useNavigate } from "react-router";
+import { generatePath, useNavigate } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
-import { SuggestionList, useDebouncedValue, useSuggestions } from "@/features/search";
+import {
+  SuggestionList,
+  useDebouncedValue,
+  useSuggestions,
+  type TrackSuggestion,
+} from "@/features/search";
 
 const DEBOUNCE_MS = 200;
 const MIN_QUERY_LENGTH = 2;
-
-const SEEDS = [
-  {
-    id: "01",
-    label: "Aphex Twin - Alberto Balsalm",
-    value: "Aphex Twin - Alberto Balsalm [WARP LP66]",
-  },
-  {
-    id: "02",
-    label: "Boards of Canada - Roygbiv",
-    value: "Boards of Canada - Roygbiv [WARP LP55]",
-  },
-  {
-    id: "03",
-    label: "Burial - Archangel",
-    value: "Burial - Archangel [HDB002]",
-  },
-  {
-    id: "04",
-    label: "Basic Channel - Phylyps Trak",
-    value: "Basic Channel - Phylyps Trak [BC-02]",
-  },
-] as const;
 
 export function MainSearch() {
   const [query, setQuery] = useState("");
@@ -44,17 +26,23 @@ export function MainSearch() {
 
   // `query` drives the input; `debounced` only drives the lookup.
   const debounced = useDebouncedValue(query, DEBOUNCE_MS);
-  const { items, loading, settled } = useSuggestions(debounced);
+  const { items, loading, settled, failed } = useSuggestions(debounced);
 
   const showList =
     open && query.trim().length >= MIN_QUERY_LENGTH && (items.length > 0 || loading || settled);
   // Suggestions can shrink under a highlighted row; never point past the end.
   const active = activeIndex < items.length ? activeIndex : -1;
 
-  const submit = (value: string) => {
-    const trimmed = value.trim();
-    if (!trimmed) return;
-    navigate(`${PATHS.search}?q=${encodeURIComponent(trimmed)}`);
+  const pick = (track: TrackSuggestion) => {
+    navigate(generatePath(PATHS.track, { id: track.id }));
+  };
+
+  // Enter or the button without a highlighted row: there is no single track to
+  // open yet, so show the list and highlight its first row.
+  const submit = () => {
+    inputRef.current?.focus();
+    setOpen(true);
+    if (settled && debounced.trim() === query.trim() && items.length > 0) setActiveIndex(0);
   };
 
   useEffect(() => {
@@ -69,20 +57,6 @@ export function MainSearch() {
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
-
-  const applySeed = (value: string) => {
-    setQuery(value);
-    setOpen(false);
-    setActiveIndex(-1);
-    inputRef.current?.focus();
-  };
-
-  const pick = (value: string) => {
-    setQuery(value);
-    setOpen(false);
-    setActiveIndex(-1);
-    submit(value);
-  };
 
   const handleInputKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     switch (event.key) {
@@ -117,7 +91,7 @@ export function MainSearch() {
         className="flex h-[52px] w-full items-center gap-2 rounded-xl border border-border bg-background px-4 shadow-sm transition-all focus-within:ring-2 focus-within:ring-ring"
         onSubmit={(event) => {
           event.preventDefault();
-          submit(query);
+          submit();
         }}
       >
         <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
@@ -125,14 +99,14 @@ export function MainSearch() {
         <input
           ref={inputRef}
           role="combobox"
-          aria-label="Search artist, track, or URL"
+          aria-label="Search track or artist"
           aria-autocomplete="list"
           aria-expanded={showList}
           aria-controls={showList ? listId : undefined}
           aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
           autoComplete="off"
           className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
-          placeholder="Search artist, track, or album..."
+          placeholder="Search track or artist..."
           spellCheck={false}
           type="text"
           value={query}
@@ -164,31 +138,17 @@ export function MainSearch() {
           activeIndex={active}
           loading={loading}
           settled={settled}
+          failed={failed}
           onPick={pick}
           optionId={optionId}
         />
       )}
 
       <p className="sr-only" role="status" aria-live="polite">
-        {showList && settled ? `${items.length} suggestions available` : ""}
+        {showList && settled && !failed ? `${items.length} suggestions available` : ""}
       </p>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        {SEEDS.map((seed) => (
-          <Button
-            key={seed.id}
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-auto gap-1.5 px-2 py-1 text-xs"
-            onClick={() => applySeed(seed.value)}
-          >
-            <span className="font-mono text-muted-foreground">#{seed.id}</span>
-            {seed.label}
-          </Button>
-        ))}
-      </div>
     </div>
   );
 }

@@ -1,3 +1,9 @@
+export interface TrackSuggestion {
+  id: string;
+  title: string;
+  artistDisplay: string;
+}
+
 export interface SeedTrack {
   title: string;
   artist: string;
