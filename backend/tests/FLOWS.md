@@ -757,6 +757,10 @@ approximate. A long `exclude_track_ids` list can leave the page shorter than
 
 `limit` defaults to 8. Diacritics matter: `mi mi` does not find `Mì mì`.
 
+`GET /api/v1/search?q=&limit=&offset=` pages through the same results:
+`{"tracks":[…],"hasMore":bool}`, `limit` 1..50 (default 20), `offset` 0..1000,
+otherwise `400 invalid_input`. It shares the 300-per-minute limit.
+
 ---
 
 ## 5. Error reference

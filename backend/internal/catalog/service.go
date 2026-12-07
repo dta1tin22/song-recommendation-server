@@ -19,6 +19,10 @@ const (
 
 	defaultSuggestionsLimit = 8
 	maxSuggestionsLimit     = 20
+	defaultSearchLimit      = 20
+	maxSearchLimit          = 50
+	// maxSearchOffset stops paging from turning into a walk over the catalog.
+	maxSearchOffset = 1000
 	// maxSearchRunes and maxSearchWords bound the size of the search statement.
 	maxSearchRunes = 100
 	maxSearchWords = 8
@@ -87,9 +91,7 @@ func (s *Service) SimilarTracks(ctx context.Context, seed TrackSeedInput, exclud
 	return tracks, nil
 }
 
-// SuggestTracks returns typeahead matches for query. A query with nothing
-// searchable in it (blank, or punctuation only) is an empty page, not an error:
-// it is an ordinary state of a search box being typed into.
+// SuggestTracks returns typeahead matches for query.
 func (s *Service) SuggestTracks(ctx context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
 	switch {
 	case limit == 0:
@@ -98,6 +100,41 @@ func (s *Service) SuggestTracks(ctx context.Context, query string, limit int) ([
 		return nil, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInput, maxSuggestionsLimit)
 	}
 
+	return s.searchTracks(ctx, query, limit, 0)
+}
+
+// SearchTracks returns one page of the full result list, and whether a further
+// page can be requested.
+func (s *Service) SearchTracks(ctx context.Context, query string, limit, offset int) ([]TrackSuggestionDTO, bool, error) {
+	switch {
+	case limit == 0:
+		limit = defaultSearchLimit
+	case limit < 0 || limit > maxSearchLimit:
+		return nil, false, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInput, maxSearchLimit)
+	}
+	if offset < 0 || offset > maxSearchOffset {
+		return nil, false, fmt.Errorf("%w: offset must be between 0 and %d", ErrInvalidInput, maxSearchOffset)
+	}
+
+	// One row beyond the page answers "is there more?" without a count query.
+	tracks, err := s.searchTracks(ctx, query, limit+1, offset)
+	if err != nil {
+		return nil, false, err
+	}
+
+	hasMore := false
+	if len(tracks) > limit {
+		tracks = tracks[:limit]
+		hasMore = offset+limit <= maxSearchOffset
+	}
+
+	return tracks, hasMore, nil
+}
+
+// searchTracks validates and normalizes query. A query with nothing searchable
+// in it (blank, or punctuation only) is an empty page, not an error: it is an
+// ordinary state of a search box.
+func (s *Service) searchTracks(ctx context.Context, query string, limit, offset int) ([]TrackSuggestionDTO, error) {
 	if utf8.RuneCountInString(query) > maxSearchRunes {
 		return nil, fmt.Errorf("%w: q must be at most %d characters", ErrInvalidInput, maxSearchRunes)
 	}
@@ -110,7 +147,7 @@ func (s *Service) SuggestTracks(ctx context.Context, query string, limit int) ([
 		words = words[:maxSearchWords]
 	}
 
-	tracks, err := s.tracks.SearchTracks(ctx, strings.Join(words, " "), limit)
+	tracks, err := s.tracks.SearchTracks(ctx, strings.Join(words, " "), limit, offset)
 	if err != nil {
 		return nil, err
 	}

@@ -85,9 +85,9 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 // Ranking: exact title, then title prefix, then artist prefix, then any other
 // match; shorter titles first within a tier. DISTINCT ON collapses rows that
 // would render as the same "title - artist" line, keeping the oldest.
-func buildSearchQuery(query string, limit int) (string, []any) {
+func buildSearchQuery(query string, limit, offset int) (string, []any) {
 	prefix := likeEscaper.Replace(query) + "%"
-	args := []any{query, prefix, limit}
+	args := []any{query, prefix, limit, offset}
 
 	var where []string
 	for _, word := range strings.Fields(query) {
@@ -112,7 +112,7 @@ func buildSearchQuery(query string, limit int) (string, []any) {
 	             ELSE 3
 	         END,
 	         length(norm_title), norm_title, id
-	LIMIT $3`, args
+	LIMIT $3 OFFSET $4`, args
 }
 
 // PostgresRepository is the pgx-backed Repository. It is read-only: catalog
@@ -297,13 +297,13 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 	return tracks, nil
 }
 
-// SearchTracks returns typeahead matches for a normalized query.
-func (r *PostgresRepository) SearchTracks(ctx context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
+// SearchTracks returns one page of matches for a normalized query.
+func (r *PostgresRepository) SearchTracks(ctx context.Context, query string, limit, offset int) ([]TrackSuggestionDTO, error) {
 	if query == "" || limit <= 0 {
 		return []TrackSuggestionDTO{}, nil
 	}
 
-	sql, args := buildSearchQuery(query, limit)
+	sql, args := buildSearchQuery(query, limit, offset)
 	rows, err := r.pool.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search tracks: %w", err)

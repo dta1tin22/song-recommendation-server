@@ -125,3 +125,25 @@ func TestSuggestTracksRateLimit(t *testing.T) {
 		t.Errorf("request 301 = %d, want 429", code)
 	}
 }
+
+func TestSearchTracks(t *testing.T) {
+	get := func(query string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		newCatalogRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search?"+query, nil))
+		return rec
+	}
+
+	rec := get("q=aphex&limit=1&offset=1")
+	want := `{"tracks":[{"id":"2","title":"Windowlicker","artistDisplay":"Aphex Twin"}],"hasMore":false}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("GET /search = %d %s, want 200 %s", rec.Code, rec.Body.String(), want)
+	}
+	if body := get("q=aphex&limit=1").Body.String(); !strings.Contains(body, `"hasMore":true`) {
+		t.Errorf("first page = %s, want hasMore", body)
+	}
+	for _, bad := range []string{"offset=-1", "offset=x", "limit=51", "offset=1001"} {
+		if code := get("q=aphex&" + bad).Code; code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", bad, code)
+		}
+	}
+}

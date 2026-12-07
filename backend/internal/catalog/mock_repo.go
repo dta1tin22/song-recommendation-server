@@ -126,7 +126,7 @@ func (r *MockRepository) GetSimilarTracks(_ context.Context, seed TrackSeedInput
 
 // SearchTracks matches every word of query against the mock titles and artists,
 // in catalog order.
-func (r *MockRepository) SearchTracks(_ context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
+func (r *MockRepository) SearchTracks(_ context.Context, query string, limit, offset int) ([]TrackSuggestionDTO, error) {
 	tracks := []TrackSuggestionDTO{}
 	for _, track := range mockTracks {
 		if len(tracks) >= limit {
@@ -140,7 +140,9 @@ func (r *MockRepository) SearchTracks(_ context.Context, query string, limit int
 				break
 			}
 		}
-		if matched {
+		if matched && offset > 0 {
+			offset--
+		} else if matched {
 			tracks = append(tracks, TrackSuggestionDTO{ID: track.ID, Title: track.Title, ArtistDisplay: track.ArtistDisplay})
 		}
 	}

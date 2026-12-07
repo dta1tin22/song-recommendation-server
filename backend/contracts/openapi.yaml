@@ -1326,6 +1326,61 @@ paths:
                       code: internal_error
                       message: internal server error
 
+  /api/v1/search:
+    get:
+      tags:
+        - Catalog
+      summary: Paged track search
+      description: |
+        Public. Same matching and order as `/api/v1/search/suggest`, one page at
+        a time. The two endpoints share one rate limit.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000
+            default: 0
+      responses:
+        '200':
+          description: One page of matching tracks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchTracksResponse'
+        '400':
+          description: "`q`, `limit` or `offset` out of range (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "More than 300 search requests in a minute from one client address (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/search/suggest:
     get:
       tags:
@@ -2206,6 +2261,21 @@ components:
           description: Never null.
           items:
             $ref: '#/components/schemas/TrackSuggestion'
+
+    SearchTracksResponse:
+      type: object
+      required:
+        - tracks
+        - hasMore
+      properties:
+        tracks:
+          type: array
+          description: Never null.
+          items:
+            $ref: '#/components/schemas/TrackSuggestion'
+        hasMore:
+          type: boolean
+          description: Whether the next offset has results and is still allowed.
 
     TrackSuggestion:
       type: object

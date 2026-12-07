@@ -23,9 +23,9 @@ type Repository interface {
 	// tracks across pages. An empty result is an empty slice, never nil.
 	GetSimilarTracks(ctx context.Context, seed TrackSeedInput, excludeIDs []int64, limit int) ([]TrackSummaryDTO, error)
 
-	// SearchTracks returns up to limit tracks in which every word of query
+	// SearchTracks returns up to limit tracks, after skipping offset, in which every word of query
 	// appears in the title or the artist, best match first. query is already
 	// normalized and non-empty. Tracks that would display identically are
 	// returned once.
-	SearchTracks(ctx context.Context, query string, limit int) ([]TrackSuggestionDTO, error)
+	SearchTracks(ctx context.Context, query string, limit, offset int) ([]TrackSuggestionDTO, error)
 }

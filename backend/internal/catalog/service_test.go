@@ -16,6 +16,9 @@ type fakeRepository struct {
 	searchLimit int
 	searchCalls int
 
+	searchOffset int
+	searchResult []catalog.TrackSuggestionDTO
+
 	detail     *catalog.TrackDetailDTO
 	detailErr  error
 	summaries  []catalog.TrackSummaryDTO
@@ -28,10 +31,11 @@ type fakeRepository struct {
 	gotLimit      int
 }
 
-func (f *fakeRepository) SearchTracks(_ context.Context, query string, limit int) ([]catalog.TrackSuggestionDTO, error) {
+func (f *fakeRepository) SearchTracks(_ context.Context, query string, limit, offset int) ([]catalog.TrackSuggestionDTO, error) {
 	f.searchQuery, f.searchLimit = query, limit
+	f.searchOffset = offset
 	f.searchCalls++
-	return nil, nil
+	return f.searchResult, nil
 }
 
 func (f *fakeRepository) GetTrackDetail(_ context.Context, _ int64) (*catalog.TrackDetailDTO, error) {
@@ -290,6 +294,35 @@ func TestServiceSuggestTracksRejectsBadInput(t *testing.T) {
 	} {
 		if _, err := svc.SuggestTracks(context.Background(), call.query, call.limit); !errors.Is(err, catalog.ErrInvalidInput) {
 			t.Errorf("%s: error = %v, want ErrInvalidInput", name, err)
+		}
+	}
+}
+
+func TestServiceSearchTracksPaging(t *testing.T) {
+	for name, tc := range map[string]struct {
+		found, offset, wantLen int
+		wantMore               bool
+	}{
+		"further page":    {found: 3, offset: 4, wantLen: 2, wantMore: true},
+		"last page":       {found: 2, offset: 4, wantLen: 2, wantMore: false},
+		"at offset limit": {found: 3, offset: 1000, wantLen: 2, wantMore: false},
+	} {
+		repo := &fakeRepository{searchResult: make([]catalog.TrackSuggestionDTO, tc.found)}
+		got, more, err := catalog.NewService(repo).SearchTracks(context.Background(), "a", 2, tc.offset)
+		if err != nil || len(got) != tc.wantLen || more != tc.wantMore {
+			t.Errorf("%s: got %d tracks, more=%v, err=%v", name, len(got), more, err)
+		}
+		if repo.searchLimit != 3 || repo.searchOffset != tc.offset {
+			t.Errorf("%s: repository got limit %d offset %d", name, repo.searchLimit, repo.searchOffset)
+		}
+	}
+}
+
+func TestServiceSearchTracksRejectsBadPage(t *testing.T) {
+	svc := catalog.NewService(&fakeRepository{})
+	for _, page := range [][2]int{{-1, 0}, {51, 0}, {1, -1}, {1, 1001}} {
+		if _, _, err := svc.SearchTracks(context.Background(), "a", page[0], page[1]); !errors.Is(err, catalog.ErrInvalidInput) {
+			t.Errorf("limit %d offset %d: error = %v, want ErrInvalidInput", page[0], page[1], err)
 		}
 	}
 }

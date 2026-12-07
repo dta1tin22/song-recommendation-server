@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -21,7 +22,8 @@ const (
 	similarPerIP       = 120
 	similarLimitWindow = time.Minute
 
-	// The search box calls this as the user types, so the budget is larger.
+	// Suggestions and result pages share one budget. The search box calls as the
+	// user types, so it is larger.
 	suggestPerIP       = 300
 	suggestLimitWindow = time.Minute
 )
@@ -45,9 +47,10 @@ func NewHandler(svc *Service) *Handler {
 
 // Routes registers the catalog paths relative to their mount point. Track
 // metadata lives in the track package; this handler owns the similar-track
-// lookup and the search suggestions.
+// lookup and track search.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/tracks/similar", h.SimilarTracks)
+	r.Get("/search", h.SearchTracks)
 	r.Get("/search/suggest", h.SuggestTracks)
 }
 
@@ -118,32 +121,79 @@ type suggestTracksResponse struct {
 	Tracks []TrackSuggestionDTO `json:"tracks"`
 }
 
+type searchTracksResponse struct {
+	Tracks  []TrackSuggestionDTO `json:"tracks"`
+	HasMore bool                 `json:"hasMore"`
+}
+
 // SuggestTracks handles GET /api/v1/search/suggest?q=&limit=.
 func (h *Handler) SuggestTracks(w http.ResponseWriter, r *http.Request) {
-	if !h.suggestByIP.Allow(httpx.ClientIP(r)) {
-		httpx.WriteError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests, try again later")
+	if !h.allowSearch(w, r) {
 		return
 	}
 
-	params := r.URL.Query()
-
-	limit := 0
-	if raw := params.Get("limit"); raw != "" {
-		value, err := strconv.Atoi(raw)
-		if err != nil || value < 1 {
-			httpx.WriteError(w, http.StatusBadRequest, "invalid_input", "limit must be a positive integer")
-			return
-		}
-		limit = value
+	limit, ok := intParam(w, r, "limit", 1)
+	if !ok {
+		return
 	}
 
-	tracks, err := h.svc.SuggestTracks(r.Context(), params.Get("q"), limit)
+	tracks, err := h.svc.SuggestTracks(r.Context(), r.URL.Query().Get("q"), limit)
 	if err != nil {
 		writeCatalogError(w, err)
 		return
 	}
 
 	httpx.WriteJSON(w, http.StatusOK, suggestTracksResponse{Tracks: tracks})
+}
+
+// SearchTracks handles GET /api/v1/search?q=&limit=&offset=.
+func (h *Handler) SearchTracks(w http.ResponseWriter, r *http.Request) {
+	if !h.allowSearch(w, r) {
+		return
+	}
+
+	limit, ok := intParam(w, r, "limit", 1)
+	if !ok {
+		return
+	}
+	offset, ok := intParam(w, r, "offset", 0)
+	if !ok {
+		return
+	}
+
+	tracks, hasMore, err := h.svc.SearchTracks(r.Context(), r.URL.Query().Get("q"), limit, offset)
+	if err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, searchTracksResponse{Tracks: tracks, HasMore: hasMore})
+}
+
+func (h *Handler) allowSearch(w http.ResponseWriter, r *http.Request) bool {
+	if h.suggestByIP.Allow(httpx.ClientIP(r)) {
+		return true
+	}
+	httpx.WriteError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests, try again later")
+
+	return false
+}
+
+// intParam reads an optional integer query parameter; absent is 0. It writes the
+// 400 itself when the value is not an integer of at least min.
+func intParam(w http.ResponseWriter, r *http.Request, name string, min int) (int, bool) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return 0, true
+	}
+
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < min {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_input", fmt.Sprintf("%s must be an integer of at least %d", name, min))
+		return 0, false
+	}
+
+	return value, true
 }
 
 // writeCatalogError maps catalog domain errors onto HTTP status codes. Only
