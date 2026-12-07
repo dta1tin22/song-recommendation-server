@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	netmail "net/mail"
 	"net/url"
 	"os"
 	"strconv"
@@ -30,6 +31,11 @@ const (
 
 	// 256 bits of key material for the HMAC that protects the state cookie.
 	minOAuthCookieSecretBytes = 32
+
+	// A reset link is a bearer credential delivered over email, so it is short
+	// lived: 30 minutes by default, and never more than a day.
+	defaultPasswordResetTTLMinutes = 30
+	maxPasswordResetTTLMinutes     = 24 * 60
 )
 
 type Config struct {
@@ -47,6 +53,29 @@ type Config struct {
 	// OAuth holds the settings shared by the sign-in flow itself (state cookie
 	// and the browser redirect target).
 	OAuth OAuthConfig
+	// Mail selects how transactional email (password-reset links) is delivered.
+	Mail MailConfig
+	// PasswordResetTTL is how long an emailed reset link stays valid.
+	PasswordResetTTL time.Duration
+}
+
+// Supported values for MAIL_DRIVER.
+const (
+	// MailDriverLog writes the message to the application log. Development only.
+	MailDriverLog = "log"
+	// MailDriverHTTP sends the message through an email provider's HTTP API.
+	MailDriverHTTP = "http"
+)
+
+// MailConfig describes the mail transport. APIKey is private: it must never be
+// logged, serialized or exposed to the frontend.
+type MailConfig struct {
+	// Driver is MailDriverLog or MailDriverHTTP.
+	Driver string
+	// APIKey authenticates against the provider. Required for MailDriverHTTP.
+	APIKey string
+	// From is the sender address. Required for MailDriverHTTP.
+	From string
 }
 
 // GoogleConfig is the Google Cloud OAuth client. ClientSecret is private: it
@@ -121,6 +150,18 @@ func loadFrom(getenv envGetter) (*Config, error) {
 		return nil, err
 	}
 
+	// Needs oauth.CookieSecure: the https redirect URL is the only signal this
+	// codebase has that the API is deployed rather than running locally.
+	mail, err := mailConfigFromEnv(getenv, oauth.CookieSecure)
+	if err != nil {
+		return nil, err
+	}
+
+	resetTTL, err := passwordResetTTLFromEnv(getenv)
+	if err != nil {
+		return nil, err
+	}
+
 	return &Config{
 		Port:            envOr(getenv, "PORT", "8080"),
 		DBUrl:           envOr(getenv, "DB_URL", ""),
@@ -130,7 +171,63 @@ func loadFrom(getenv envGetter) (*Config, error) {
 		BCryptCost:      bcryptCost,
 		Google:          google,
 		OAuth:           oauth,
+		Mail:            mail,
+
+		PasswordResetTTL: resetTTL,
 	}, nil
+}
+
+// passwordResetTTLFromEnv reads PASSWORD_RESET_TTL_MINUTES with the same
+// fail-fast rule as the other TTLs. The cap keeps a typo from creating a
+// reset link that stays dangerous for days.
+func passwordResetTTLFromEnv(getenv envGetter) (time.Duration, error) {
+	raw := envOr(getenv, "PASSWORD_RESET_TTL_MINUTES", strconv.Itoa(defaultPasswordResetTTLMinutes))
+	minutes, err := strconv.Atoi(raw)
+	if err != nil || minutes <= 0 {
+		return 0, fmt.Errorf("invalid PASSWORD_RESET_TTL_MINUTES %q: must be a positive integer", raw)
+	}
+	if minutes > maxPasswordResetTTLMinutes {
+		return 0, fmt.Errorf("invalid PASSWORD_RESET_TTL_MINUTES %q: must not exceed %d", raw, maxPasswordResetTTLMinutes)
+	}
+	return time.Duration(minutes) * time.Minute, nil
+}
+
+// mailConfigFromEnv reads the mail transport settings.
+//
+// The driver defaults to "log" so a fresh checkout runs without a mail account,
+// but an unknown value is an error rather than a silent fallback. Because the
+// log driver prints reset links (credentials) to the log, it is refused when
+// production is signalled by an https deployment; secure carries that signal.
+// The API key's value is never echoed in an error, only its variable name.
+func mailConfigFromEnv(getenv envGetter, secure bool) (MailConfig, error) {
+	driver := strings.ToLower(strings.TrimSpace(envOr(getenv, "MAIL_DRIVER", MailDriverLog)))
+
+	switch driver {
+	case MailDriverLog:
+		if secure {
+			return MailConfig{}, errors.New("MAIL_DRIVER=log is not allowed when GOOGLE_REDIRECT_URL uses https: it would write password-reset links to the log; set MAIL_DRIVER=http")
+		}
+		return MailConfig{Driver: driver}, nil
+
+	case MailDriverHTTP:
+		apiKey := strings.TrimSpace(envOr(getenv, "MAIL_API_KEY", ""))
+		if apiKey == "" {
+			return MailConfig{}, errors.New("MAIL_API_KEY is not set: MAIL_DRIVER=http requires a provider API key")
+		}
+
+		from := strings.TrimSpace(envOr(getenv, "MAIL_FROM", ""))
+		if from == "" {
+			return MailConfig{}, errors.New("MAIL_FROM is not set: MAIL_DRIVER=http requires a sender address")
+		}
+		if _, err := netmail.ParseAddress(from); err != nil {
+			return MailConfig{}, fmt.Errorf("invalid MAIL_FROM %q: not a valid email address", from)
+		}
+
+		return MailConfig{Driver: driver, APIKey: apiKey, From: from}, nil
+
+	default:
+		return MailConfig{}, fmt.Errorf("invalid MAIL_DRIVER %q: must be %q or %q", driver, MailDriverLog, MailDriverHTTP)
+	}
 }
 
 // googleConfigFromEnv reads the OAuth client. The client secret's value is never
