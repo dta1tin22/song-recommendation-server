@@ -79,6 +79,114 @@ GET {{baseUrl}}/api-keys
 Authorization: Bearer {{token}}
 
 ###
+# Track Metadata: Public Read -> 200
+# No Authorization header: guests may read track metadata.
+# IDs are JSON numbers, field names are snake_case, and every array is [].
+# The response carries Cache-Control: public, max-age=300.
+GET {{baseUrl}}/tracks/1
+
+###
+# Track Metadata: Track With Releases -> 200
+# Track 6735 has rows in track_release_cover_art. Each release exposes only
+# title, artist and mbid; cover-art URLs and image JSON are not returned.
+# The variants field is also intentionally omitted.
+GET {{baseUrl}}/tracks/6735
+
+###
+# Track Metadata: Unknown ID -> 404 not_found
+GET {{baseUrl}}/tracks/999999
+
+###
+# Track Metadata: Invalid ID -> 404 not_found
+# Non-numeric and non-positive IDs use the same 404 as a missing track.
+GET {{baseUrl}}/tracks/not-a-number
+
+###
+# Track Metadata: Wrong Method -> 405 method_not_allowed
+POST {{baseUrl}}/tracks/1
+
+###
+# Similar Tracks: Seed by Track ID -> 200
+# The seed's own trackId is always excluded, so track 1 is absent here.
+POST {{baseUrl}}/tracks/similar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "seed": {
+    "trackId": 1
+  },
+  "limit": 10
+}
+
+###
+# Similar Tracks: Metadata Seed + Exclusions -> 200
+# Excludes track 1 and returns at most one track (track 2).
+POST {{baseUrl}}/tracks/similar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "seed": {
+    "title": "Xtal",
+    "artistDisplay": "Aphex Twin",
+    "durationMs": 293000
+  },
+  "exclude_track_ids": [1],
+  "limit": 1
+}
+
+###
+# Similar Tracks: Everything Excluded -> 200 {"tracks":[]}
+# An empty page is [] and never null.
+POST {{baseUrl}}/tracks/similar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "seed": {
+    "title": "Xtal"
+  },
+  "exclude_track_ids": [1, 2, 3]
+}
+
+###
+# Similar Tracks: Empty Seed -> 400 invalid_input
+POST {{baseUrl}}/tracks/similar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "seed": {}
+}
+
+###
+# Similar Tracks: Limit Above Maximum -> 400 invalid_input
+POST {{baseUrl}}/tracks/similar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "seed": {
+    "title": "Xtal"
+  },
+  "limit": 51
+}
+
+###
+# Similar Tracks: Unknown Field -> 400 invalid_body
+POST {{baseUrl}}/tracks/similar
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "seed": {
+    "title": "Xtal"
+  },
+  "bogus": true
+}
+
+###
 # Refresh Token -> 200 with a rotated pair
 # The presented token is single-use: running this twice in a row fails with
 # 401 invalid_refresh_token. Re-run Login to reset.

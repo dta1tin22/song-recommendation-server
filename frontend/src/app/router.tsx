@@ -11,6 +11,7 @@ import {
 } from "@/features/auth";
 import { HomePage } from "@/features/home";
 import { SearchPage } from "@/features/search";
+import { TrackPage } from "@/features/track";
 
 import { PATHS } from "./routes/paths";
 
@@ -27,6 +28,7 @@ export function AppRouter() {
       <Route element={<RequireAuth />}>
         <Route path={PATHS.account} element={<AccountPage />} />
       </Route>
+      <Route path={PATHS.track} element={<TrackPage />} />
       <Route path="*" element={<Navigate to={PATHS.home} replace />} />
     </Routes>
   );

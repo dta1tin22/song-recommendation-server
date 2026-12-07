@@ -5,10 +5,12 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
@@ -53,9 +55,19 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 			})
 		})
 
+		// Track metadata is public: guests may read it without a JWT or API key.
+		trackHandler.Routes(r)
+
 		r.Route("/api-keys", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
 			apiKeyHandler.Routes(r)
+		})
+
+		// Catalog reads and similar-track lookups are web-user endpoints: one
+		// middleware mount covers the whole catalog domain.
+		r.Group(func(r chi.Router) {
+			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+			catalogHandler.Routes(r)
 		})
 	})
 

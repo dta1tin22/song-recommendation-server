@@ -12,8 +12,9 @@ info:
     - **JWT** — `POST /api/v1/auth/login` issues an HS256 JWT (with a unique
       `jti`, so every access token is distinct even when two are minted in the
       same second) plus a long-lived refresh token. Send it as
-      `Authorization: Bearer <token>`; currently every `/api/v1/api-keys`
-      operation requires it.
+      `Authorization: Bearer <token>`; every `/api/v1/api-keys`
+      operation requires it. Track metadata (`GET /api/v1/tracks/{id}`) is
+      public and needs no credential.
     - **API key** — an opaque `mk_…` secret created by
       `POST /api/v1/api-keys`, sent as `X-API-Key: mk_…`. This is the credential
       for external plugins. No operation is wired to it yet: the scheme is
@@ -36,6 +37,25 @@ info:
     Keys are also the credential external plugins use to call the API, sent in the
     `X-API-Key` header. Using a key stamps `last_used_at`; a key that is unknown,
     revoked or expired is rejected with the same `401 unauthorized` as a bad JWT.
+
+    ### Catalog
+    Track metadata and similar-track lookups are backed by PostgreSQL. There is
+    no upload pipeline yet, so a fresh database has no tracks: metadata lookups
+    return `404` and similar-track lookups return an empty page.
+
+    - `GET /api/v1/tracks/{id}` is public. Its IDs are JSON numbers and its field
+      names are snake_case. `releases` comes from `track_release_cover_art` and
+      exposes only release title, artist and MBID; cached cover-art data is not
+      returned.
+    - `POST /api/v1/tracks/similar` requires a JWT. Its response IDs are JSON
+      strings (`"1"`), because a 64-bit integer cannot be represented losslessly
+      in JavaScript. Request IDs (the seed and `exclude_track_ids`) are JSON
+      numbers.
+    - `matchConfidence` is a recommendation-layer score with no database column.
+      The fallback similar-track lookup returns `0.85` until the matcher and
+      vector engine exist.
+    - `POST /tracks/similar` never returns the seed track: a seed carrying
+      `trackId` is added to the exclusion set by the server.
 
     ### Account lockout
     Five consecutive failed password attempts lock an account for 15 minutes.
@@ -71,6 +91,8 @@ tags:
     description: Browser-based Google sign-in that produces the same session as `/login`.
   - name: API Keys
     description: Create, list and revoke API keys for the authenticated user.
+  - name: Tracks
+    description: Track metadata, available to authenticated users and guests.
 
 servers:
   - url: http://localhost:8080
@@ -1146,6 +1168,95 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/tracks/{id}:
+    get:
+      tags:
+        - Tracks
+      summary: Get track metadata
+      operationId: getTrack
+      description: |
+        Public endpoint; no credentials required.
+
+        Arrays are always `[]`, never `null`. `releases` contains only title,
+        artist and MBID; cover-art URLs and image payloads are not exposed.
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Numeric track ID.
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: Track metadata.
+          headers:
+            Cache-Control:
+              description: |
+                Shared cache for a short window. The catalog changes only when
+                it is re-imported.
+              schema:
+                type: string
+                enum:
+                  - 'public, max-age=300'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrackMetadataResponse'
+              examples:
+                track:
+                  value:
+                    id: 1
+                    mbid: 8f4c1d2e-7a6b-4c3d-9e0f-1a2b3c4d5e6f
+                    acoustid_id: null
+                    title: You're In My Way!
+                    artist_display: Nstryder
+                    primary_album: 'Project: Phantasia II -Blinding Dawn-'
+                    duration_ms: 152000
+                    release_year: 2025
+                    artists:
+                      - id: 1
+                        mbid: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
+                        name: Nstryder
+                        sort_name: null
+                        join_phrase: ''
+                        position: 1
+                    genres:
+                      - rank: 1
+                        genre: Rock---Folk Metal
+                        score: 0.22916059
+                    releases:
+                      - title: 'Project: Phantasia II -Blinding Dawn-'
+                        artist: Nstryder
+                        mbid: 8f4c1d2e-7a6b-4c3d-9e0f-1a2b3c4d5e6f
+                    external_links:
+                      - type: free streaming
+                        url: 'https://open.spotify.com/track/7kgTu64wW8N6s4GTk0ksNO'
+        '404':
+          description: |
+            No track has this ID. Also returned when `id` is not a positive
+            integer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                notFound:
+                  value:
+                    error:
+                      code: not_found
+                      message: track not found
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
 components:
   responses:
     NotFound:
@@ -1202,9 +1313,10 @@ components:
       bearerFormat: JWT
       description: |
         HS256 JWT issued by `POST /api/v1/auth/login`. Required by every
-        `/api/v1/api-keys` operation. The server validates the signature,
-        algorithm, issuer and expiry; it does not yet consult a revocation list
-        or re-check the account's active state on each request.
+        `/api/v1/api-keys` operation; track metadata is public and does not use
+        it. The server validates the signature, algorithm, issuer and
+        expiry; it does not yet consult a revocation list or re-check the
+        account's active state on each request.
 
         This scheme authenticates web users; external plugins use `apiKeyAuth`
         instead, and the two are never accepted on the same operation.
@@ -1626,6 +1738,249 @@ components:
           items:
             $ref: '#/components/schemas/APIKey'
 
+    TrackSummary:
+      type: object
+      description: |
+        List representation of a track. `id` is a decimal int64 serialized as a
+        string, because JavaScript cannot represent 64-bit integers losslessly.
+      required:
+        - id
+        - primaryMbid
+        - title
+        - artistDisplay
+        - primaryAlbum
+        - durationMs
+        - matchConfidence
+      properties:
+        id:
+          type: string
+          description: Decimal int64 track ID.
+          example: '1'
+        primaryMbid:
+          type: string
+          nullable: true
+          description: |
+            Canonical MusicBrainz recording MBID. Never null for MusicBrainz
+            imports, but declared nullable for a future non-MusicBrainz source.
+          example: '11111111-1111-4111-8111-111111111111'
+        title:
+          type: string
+          example: Xtal
+        artistDisplay:
+          type: string
+          description: Display string for the credited artists.
+          example: Aphex Twin
+        primaryAlbum:
+          type: string
+          nullable: true
+          example: Selected Ambient Works 85-92
+        durationMs:
+          type: integer
+          format: int64
+          description: Track length in milliseconds.
+          example: 293000
+        matchConfidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: |
+            Relevance score between 0 and 1. It is a matcher output with no
+            database column: detail lookups return `0.95` and fallback
+            similar-track lookups return `0.85` until the matcher and vector
+            engine exist.
+          example: 0.95
+
+    TrackDetail:
+      description: |
+        Single-track view: a TrackSummary plus the fields that are too expensive
+        or too noisy for a list. The extra arrays are always present and never
+        null.
+      allOf:
+        - $ref: '#/components/schemas/TrackSummary'
+        - type: object
+          required:
+            - acoustidId
+            - aliasMbids
+            - appearedInAlbums
+            - relatedVariants
+          properties:
+            acoustidId:
+              type: string
+              nullable: true
+              description: AcoustID UUID of the canonical recording, when known.
+              example: 'a1111111-1111-4111-8111-111111111111'
+            aliasMbids:
+              type: array
+              description: Alternative MusicBrainz recording MBIDs for the same song.
+              items:
+                type: string
+              example:
+                - 'aaaa1111-1111-4111-8111-111111111111'
+            appearedInAlbums:
+              type: array
+              description: |
+                Releases the track was published on. Always `[]` until
+                `releases_summary` is typed and parsed.
+              items:
+                $ref: '#/components/schemas/AlbumAppearance'
+            relatedVariants:
+              type: array
+              description: |
+                Alternative recordings (instrumental, live, remix, ...), read
+                from `track_recording_variants` in insertion order.
+              items:
+                $ref: '#/components/schemas/RelatedVariant'
+
+    AlbumAppearance:
+      type: object
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          example: Selected Ambient Works 85-92
+        releaseDate:
+          type: string
+          description: |
+            Omitted when unknown. May be partial ("1997", "1997-05"), which is why
+            it stays a string rather than a date.
+          example: '1992'
+        mbid:
+          type: string
+          description: Release-group MBID, when known.
+          example: '11111111-aaaa-4111-8111-111111111111'
+
+    RelatedVariant:
+      type: object
+      required:
+        - recordingMbid
+        - title
+        - artistDisplay
+        - durationMs
+        - score
+        - variantType
+      properties:
+        recordingMbid:
+          type: string
+          example: 'aaaa1111-1111-4111-8111-111111111111'
+        title:
+          type: string
+          example: Xtal
+        artistDisplay:
+          type: string
+          example: Aphex Twin
+        durationMs:
+          type: integer
+          format: int64
+          nullable: true
+          description: Null when the variant's length is unknown.
+          example: 293000
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: |
+            AcoustID confidence for this recording. The API rounds it to two
+            decimal places at the response boundary.
+          example: 0.97
+        variantType:
+          type: string
+          enum:
+            - primary
+            - duplicate
+            - instrumental
+            - live
+            - remix
+            - other
+          example: primary
+
+    SeedTrack:
+      type: object
+      additionalProperties: false
+      description: |
+        The track to base the similar-track lookup on. No single field is
+        required, but at least one of `trackId`, `title`, `primaryMbid` or
+        `acoustidId` must be present, otherwise the request is rejected with
+        `invalid_input`.
+
+        `trackId` is the only field the fallback currently acts on: it is added to
+        the exclusion set so the seed is never recommended back.
+      properties:
+        trackId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Catalog ID of the seed, when it is already known.
+          example: 1
+        title:
+          type: string
+          example: Xtal
+        artistDisplay:
+          type: string
+          example: Aphex Twin
+        primaryMbid:
+          type: string
+          nullable: true
+          example: '11111111-1111-4111-8111-111111111111'
+        acoustidId:
+          type: string
+          nullable: true
+          example: 'a1111111-1111-4111-8111-111111111111'
+        durationMs:
+          type: integer
+          format: int64
+          nullable: true
+          example: 293000
+
+    SimilarTracksRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        Unknown fields are rejected with `400 invalid_body`. Request IDs are JSON
+        numbers; the same IDs appear as strings in responses.
+      required:
+        - seed
+      properties:
+        seed:
+          $ref: '#/components/schemas/SeedTrack'
+        exclude_track_ids:
+          type: array
+          description: |
+            Track IDs the client already has or wants hidden. Omitted or empty
+            means no extra exclusions. At most 200 entries.
+          default: []
+          maxItems: 200
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          example:
+            - 2
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 10
+          description: |
+            Maximum number of tracks to return. Omitted or `0` means the default
+            of 10; values above 50 are rejected rather than clamped.
+          example: 2
+
+    SimilarTracksResponse:
+      type: object
+      required:
+        - tracks
+      properties:
+        tracks:
+          type: array
+          description: |
+            Recommended tracks, never null. Empty when every candidate was
+            excluded.
+          items:
+            $ref: '#/components/schemas/TrackSummary'
+
     ErrorResponse:
       type: object
       required:
@@ -1665,3 +2020,137 @@ components:
           type: string
           description: Human-readable detail; may change without notice.
           example: invalid username or password
+
+    TrackMetadataResponse:
+      type: object
+      required:
+        - id
+        - mbid
+        - title
+        - artist_display
+        - primary_album
+        - duration_ms
+        - release_year
+        - artists
+        - genres
+        - releases
+        - external_links
+      properties:
+        id:
+          type: integer
+          format: int64
+        mbid:
+          type: string
+          format: uuid
+        acoustid_id:
+          type: string
+          format: uuid
+          nullable: true
+        title:
+          type: string
+        artist_display:
+          type: string
+        primary_album:
+          type: string
+          nullable: true
+        duration_ms:
+          type: integer
+        release_year:
+          type: integer
+          nullable: true
+        artists:
+          type: array
+          description: Ordered by `track_artists.position`.
+          items:
+            $ref: '#/components/schemas/ArtistCredit'
+        genres:
+          type: array
+          description: Latest model version only, ordered by `rank`.
+          items:
+            $ref: '#/components/schemas/GenreTag'
+        releases:
+          type: array
+          description: |
+            Releases matched to the track, ordered by normalized title and MBID.
+            Sourced from `track_release_cover_art`; cover-art data is omitted.
+          items:
+            $ref: '#/components/schemas/ReleaseItem'
+        external_links:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExternalLink'
+
+    ArtistCredit:
+      type: object
+      required:
+        - id
+        - name
+        - join_phrase
+        - position
+      properties:
+        id:
+          type: integer
+          format: int64
+        mbid:
+          type: string
+          format: uuid
+          nullable: true
+        name:
+          type: string
+        sort_name:
+          type: string
+          nullable: true
+        join_phrase:
+          type: string
+          description: Text that joins this artist to the next credit; empty when none.
+        position:
+          type: integer
+
+    GenreTag:
+      type: object
+      required:
+        - rank
+        - genre
+        - score
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+          maximum: 10
+        genre:
+          type: string
+        score:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+
+    ReleaseItem:
+      type: object
+      required:
+        - title
+        - artist
+        - mbid
+      properties:
+        title:
+          type: string
+        artist:
+          type: string
+          nullable: true
+          description: Release artist; `null` when the source row has none.
+        mbid:
+          type: string
+          format: uuid
+
+    ExternalLink:
+      type: object
+      required:
+        - type
+        - url
+      properties:
+        type:
+          type: string
+          example: free streaming
+        url:
+          type: string
+          format: uri

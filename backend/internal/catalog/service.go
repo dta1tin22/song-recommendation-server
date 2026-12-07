@@ -1,0 +1,114 @@
+package catalog
+
+import (
+	"context"
+	"fmt"
+	"strings"
+)
+
+const (
+	// defaultSimilarTracksLimit applies when the client omits limit.
+	defaultSimilarTracksLimit = 10
+	// maxSimilarTracksLimit bounds a single page so one request cannot ask the
+	// catalog for an unbounded slice.
+	maxSimilarTracksLimit = 50
+	// maxExcludedTracks bounds the exclusion list. The mock does not need it, but
+	// the real query will, and rejecting here keeps the contract stable.
+	maxExcludedTracks = 200
+)
+
+// Service owns catalog policy: id and page-size validation, seed validation and
+// the mapping of domain sentinels onto repository outcomes. It does not touch
+// HTTP: the handler supplies the request context and translates errors.
+type Service struct {
+	tracks Repository
+}
+
+func NewService(tracks Repository) *Service {
+	return &Service{tracks: tracks}
+}
+
+// GetTrackDetail returns one track. A non-positive id cannot match a row, so it
+// is answered as a miss without a repository call.
+func (s *Service) GetTrackDetail(ctx context.Context, id int64) (*TrackDetailDTO, error) {
+	if id <= 0 {
+		return nil, ErrTrackNotFound
+	}
+
+	return s.tracks.GetTrackDetail(ctx, id)
+}
+
+// SimilarTracks returns similar tracks for seed, excluding excludeIDs.
+//
+// limit is normalized here and never trusted as sent: 0 means "client omitted
+// it" and becomes the default; anything outside 1..max is rejected rather than
+// clamped, so a client asking for 500 learns it asked for too much instead of
+// silently receiving 50.
+func (s *Service) SimilarTracks(ctx context.Context, seed TrackSeedInput, excludeIDs []int64, limit int) ([]TrackSummaryDTO, error) {
+	limit, err := normalizeSimilarTracksLimit(limit)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(excludeIDs) > maxExcludedTracks {
+		return nil, fmt.Errorf("%w: exclude_track_ids must contain at most %d entries", ErrInvalidInput, maxExcludedTracks)
+	}
+
+	if !seedIdentifiesTrack(seed) {
+		return nil, fmt.Errorf("%w: seed must identify a track", ErrInvalidInput)
+	}
+
+	// Non-positive IDs cannot exist, so dropping them keeps the repository map
+	// small without failing an otherwise valid request.
+	excluded := make([]int64, 0, len(excludeIDs))
+	for _, id := range excludeIDs {
+		if id > 0 {
+			excluded = append(excluded, id)
+		}
+	}
+
+	tracks, err := s.tracks.GetSimilarTracks(ctx, seed, excluded, limit)
+	if err != nil {
+		return nil, err
+	}
+
+	// Keep the JSON contract stable: an empty page is [], never null.
+	if tracks == nil {
+		tracks = []TrackSummaryDTO{}
+	}
+
+	return tracks, nil
+}
+
+// normalizeSimilarTracksLimit applies the default and the bounds.
+func normalizeSimilarTracksLimit(limit int) (int, error) {
+	switch {
+	case limit == 0:
+		return defaultSimilarTracksLimit, nil
+	case limit < 0 || limit > maxSimilarTracksLimit:
+		return 0, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInput, maxSimilarTracksLimit)
+	default:
+		return limit, nil
+	}
+}
+
+// seedIdentifiesTrack reports whether the seed carries anything the matcher
+// could use. A seed object that is present but empty is a client mistake, not a
+// "recommend anything" request: answering it would make the endpoint look like
+// a random-track feed.
+func seedIdentifiesTrack(seed TrackSeedInput) bool {
+	if seed.TrackID != nil && *seed.TrackID > 0 {
+		return true
+	}
+	if strings.TrimSpace(seed.Title) != "" {
+		return true
+	}
+	if seed.PrimaryMBID != nil && strings.TrimSpace(*seed.PrimaryMBID) != "" {
+		return true
+	}
+	if seed.AcoustID != nil && strings.TrimSpace(*seed.AcoustID) != "" {
+		return true
+	}
+
+	return false
+}

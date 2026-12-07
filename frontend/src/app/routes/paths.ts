@@ -3,6 +3,7 @@ export const PATHS = {
   login: "/login",
   signup: "/signup",
   search: "/search",
+  track: "/track/:id",
   account: "/account",
   forgotPassword: "/forgot-password",
   // Target of the emailed link: /reset-password?token=...

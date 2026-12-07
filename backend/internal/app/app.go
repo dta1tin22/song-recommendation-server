@@ -13,11 +13,13 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/mail"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
 )
 
@@ -34,11 +36,20 @@ func Run(cfg *config.Config) {
 	var userRepo auth.UserRepository = auth.NewUserRepository(dbPool)
 	var refreshRepo auth.RefreshTokenRepository = auth.NewRefreshTokenRepository(dbPool)
 	var apiKeyRepo apikey.Repository = apikey.NewRepository(dbPool)
+	// The interface-typed variable is the seam: the catalog reads Postgres, and
+	// a future implementation can replace it without touching the rest of the
+	// composition root.
+	var catalogRepo catalog.Repository = catalog.NewRepository(dbPool)
+	var metadataRepo track.Repository = track.NewRepository(dbPool)
 
 	authService := auth.NewService(userRepo, refreshRepo, cfg.JWTSecret, cfg.JWTTTL, cfg.RefreshTokenTTL, cfg.BCryptCost)
 	authHandler := auth.NewHandler(authService)
 	apiKeyService := apikey.NewService(apiKeyRepo)
 	apiKeyHandler := apikey.NewHandler(apiKeyService)
+	catalogService := catalog.NewService(catalogRepo)
+	catalogHandler := catalog.NewHandler(catalogService)
+	metadataService := track.NewService(metadataRepo)
+	metadataHandler := track.NewHandler(metadataService)
 
 	oauthRepo := oauth.NewRepository(dbPool)
 	googleProvider := oauth.NewGoogleProvider(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.RedirectURL)
@@ -69,7 +80,7 @@ func Run(cfg *config.Config) {
 	// finish when the server stops.
 	defer resetService.Wait()
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler)
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, catalogHandler, metadataHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),
