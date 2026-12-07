@@ -16,7 +16,15 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, oauthHandler *oauth.Handler, resetHandler *passwordreset.Handler) *chi.Mux {
+func NewRouter(
+	cfg *config.Config,
+	authHandler *auth.Handler,
+	apiKeyHandler *apikey.Handler,
+	oauthHandler *oauth.Handler,
+	resetHandler *passwordreset.Handler,
+	catalogHandler *catalog.Handler,
+	trackHandler *track.Handler,
+) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(requestLogger)
 	r.Use(chimiddleware.Recoverer)
