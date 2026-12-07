@@ -146,6 +146,23 @@ export async function logoutSession(refreshToken: string): Promise<void> {
   });
 }
 
+/**
+ * Asks the API to email a reset link. A well-formed request always succeeds,
+ * whether or not the address has an account, so callers must show the same
+ * message either way.
+ */
+export function requestPasswordReset(email: string): Promise<void> {
+  return postIgnoringBody("/auth/password/forgot", { email });
+}
+
+/**
+ * Spends the emailed token and sets a new password. Does not sign the user in,
+ * and the server ends every existing session of the account.
+ */
+export function resetPassword(token: string, newPassword: string): Promise<void> {
+  return postIgnoringBody("/auth/password/reset", { token, new_password: newPassword });
+}
+
 export type ChangePasswordInput = {
   currentPassword: string;
   newPassword: string;

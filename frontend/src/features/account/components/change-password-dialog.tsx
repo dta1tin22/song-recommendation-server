@@ -1,10 +1,11 @@
-import { Eye, EyeOff, X } from "lucide-react";
-import { useRef, useState, type FormEvent, type RefObject } from "react";
+import { X } from "lucide-react";
+import { useRef, useState, type FormEvent } from "react";
 import { Dialog } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
 import { ApiError, changePassword } from "@/features/auth/api";
 import { useAuth } from "@/features/auth/auth-context";
+import { PasswordField } from "@/features/auth/components/password-field";
 
 export type ChangePasswordDialogProps = {
   open: boolean;
@@ -29,68 +30,6 @@ function errorMessage(error: unknown): string {
   }
 
   return "Could not change the password. Please try again.";
-}
-
-type PasswordFieldProps = {
-  id: string;
-  label: string;
-  autoComplete: "current-password" | "new-password";
-  value: string;
-  onChange: (value: string) => void;
-  disabled: boolean;
-  inputRef?: RefObject<HTMLInputElement | null>;
-};
-
-/**
- * One password input with its own visibility toggle. Internal to the dialog so
- * the repeated markup (label, input, eye button) stays in one place.
- */
-function PasswordField({
-  id,
-  label,
-  autoComplete,
-  value,
-  onChange,
-  disabled,
-  inputRef,
-}: PasswordFieldProps) {
-  const [visible, setVisible] = useState(false);
-
-  return (
-    <div className="space-y-1.5">
-      <label className="block text-sm font-medium text-foreground" htmlFor={id}>
-        {label}
-      </label>
-      <div className="relative flex items-center">
-        <input
-          ref={inputRef}
-          id={id}
-          type={visible ? "text" : "password"}
-          autoComplete={autoComplete}
-          required
-          disabled={disabled}
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-          className="h-10 w-full rounded-md border border-input bg-background pr-10 pl-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60"
-        />
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          tabIndex={-1}
-          aria-label={visible ? `Hide ${label.toLowerCase()}` : `Show ${label.toLowerCase()}`}
-          className="absolute right-1.5 text-muted-foreground"
-          onClick={() => setVisible((current) => !current)}
-        >
-          {visible ? (
-            <EyeOff aria-hidden="true" className="size-4" />
-          ) : (
-            <Eye aria-hidden="true" className="size-4" />
-          )}
-        </Button>
-      </div>
-    </div>
-  );
 }
 
 export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialogProps) {

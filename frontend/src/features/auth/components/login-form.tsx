@@ -41,6 +41,9 @@ export function LoginForm() {
 
   const googleError = googleErrorMessage(searchParams.get("error"));
   const displayError = error ?? googleError;
+  // Fixed flag set by the reset page. Only the exact value "success" has an
+  // effect; the notice text is constant, nothing from the query is echoed.
+  const passwordWasReset = searchParams.get("reset") === "success";
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -69,6 +72,15 @@ export function LoginForm() {
       <div className="mb-6">
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Log In</h1>
       </div>
+
+      {passwordWasReset && !displayError ? (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-foreground"
+        >
+          Your password has been changed. Log in with the new password.
+        </p>
+      ) : null}
 
       {displayError ? (
         <p
@@ -110,9 +122,12 @@ export function LoginForm() {
             <label className="block text-sm font-medium text-foreground" htmlFor="password">
               Password
             </label>
-            <a className="text-sm font-medium text-primary hover:underline" href="#">
+            <Link
+              className="text-sm font-medium text-primary hover:underline"
+              to={PATHS.forgotPassword}
+            >
               Forgot password?
-            </a>
+            </Link>
           </div>
           <div className="relative flex items-center">
             <input
