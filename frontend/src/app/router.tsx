@@ -11,7 +11,7 @@ import {
 } from "@/features/auth";
 import { HomePage } from "@/features/home";
 import { SearchPage } from "@/features/search";
-import { TrackPage } from "@/features/track";
+import { RandomTrackPage, TrackPage } from "@/features/track";
 
 import { PATHS } from "./routes/paths";
 
@@ -29,6 +29,7 @@ export function AppRouter() {
         <Route path={PATHS.account} element={<AccountPage />} />
       </Route>
       <Route path={PATHS.track} element={<TrackPage />} />
+      <Route path={PATHS.random} element={<RandomTrackPage />} />
       <Route path="*" element={<Navigate to={PATHS.home} replace />} />
     </Routes>
   );

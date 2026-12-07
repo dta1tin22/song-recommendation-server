@@ -57,6 +57,19 @@ export async function getTrack(
   return (await response.json()) as TrackMetadata;
 }
 
+export async function getRandomTrackId(signal?: AbortSignal): Promise<string> {
+  const response = await fetch(`${TRACKS_PATH}/random`, {
+    headers: { Accept: "application/json" },
+    signal,
+  });
+
+  if (!response.ok) {
+    throw await toTrackRequestError(response);
+  }
+
+  return ((await response.json()) as { id: string }).id;
+}
+
 export async function getSimilarTracks(
   id: string,
   signal?: AbortSignal,

@@ -4,6 +4,8 @@ export const PATHS = {
   signup: "/signup",
   search: "/search",
   track: "/track/:id",
+  // Redirects to a random track.
+  random: "/random",
   account: "/account",
   forgotPassword: "/forgot-password",
   // Target of the emailed link: /reset-password?token=...

@@ -17,7 +17,7 @@ const SIGN_OUT_ITEM_CLASS =
 
 const NAV_ITEMS = [
   { id: "search", label: "Search", to: PATHS.search },
-  { id: "random-seed", label: "Random Seed", to: "#" },
+  { id: "random", label: "Random", to: PATHS.random },
   { id: "history", label: "History", to: "#" },
   { id: "api", label: "API", to: "#" },
 ] as const;
