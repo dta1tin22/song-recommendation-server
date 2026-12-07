@@ -102,6 +102,16 @@ Content-Type: application/json
 }
 
 ###
+# Logout (repeat, same token) -> 204 No Content
+# Idempotent: the row is already gone, and the answer must not reveal that.
+POST {{baseUrl}}/auth/logout
+Content-Type: application/json
+
+{
+  "refresh_token": "{{refreshToken}}"
+}
+
+###
 # Revoke API Key -> 204 No Content
 # Needs the Create API Key block to have run (for {{keyId}}).
 DELETE {{baseUrl}}/api-keys/{{keyId}}
@@ -112,6 +122,59 @@ Authorization: Bearer {{token}}
 # Identical answer for unknown, foreign-owned and already-revoked keys.
 DELETE {{baseUrl}}/api-keys/999999
 Authorization: Bearer {{token}}
+
+###
+# Forgot password -> 202 Accepted
+# Always 202 for a well-formed request, registered or not. With MAIL_DRIVER=log the
+# reset link is printed in the API log: copy the token from it for the next blocks.
+POST {{baseUrl}}/auth/password/forgot
+Content-Type: application/json
+
+{
+  "email": "testuser@example.com"
+}
+
+###
+# Forgot password (malformed email) -> 400 invalid_input
+POST {{baseUrl}}/auth/password/forgot
+Content-Type: application/json
+
+{
+  "email": "not-an-email"
+}
+
+###
+# Reset password (weak password) -> 400 invalid_input
+# The token is NOT spent, so the next block can still use the same link.
+POST {{baseUrl}}/auth/password/reset
+Content-Type: application/json
+
+{
+  "token": "PASTE_TOKEN_FROM_THE_LOG",
+  "new_password": "short"
+}
+
+###
+# Reset password -> 204 No Content
+# Also clears the lockout and signs every device out (refresh tokens deleted).
+POST {{baseUrl}}/auth/password/reset
+Content-Type: application/json
+
+{
+  "token": "PASTE_TOKEN_FROM_THE_LOG",
+  "new_password": "NewPassword123"
+}
+
+###
+# Reset password (same token again) -> 401 invalid_reset_token
+# Single-use: unknown, used and expired tokens all look the same.
+POST {{baseUrl}}/auth/password/reset
+Content-Type: application/json
+
+{
+  "token": "PASTE_TOKEN_FROM_THE_LOG",
+  "new_password": "AnotherPassword123"
+}
 
 ###
 # 404 fallback -> {"error":{"code":"not_found","message":"resource not found"}}

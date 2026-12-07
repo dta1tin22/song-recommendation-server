@@ -5,6 +5,8 @@ import (
 	"log"
 	"time"
 
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -19,6 +21,14 @@ func NewPool(ctx context.Context, dbUrl string) *pgxpool.Pool {
 
 	config.MaxConns = 10
 	config.MaxConnLifetime = time.Hour
+
+	// Make SQL-side rendering (now(), date_trunc, text casts) agree with the
+	// Go process. The binary wire format carries no offset, so this alone does
+	// not change the JSON output; timezone.Configure handles that.
+	if config.ConnConfig.RuntimeParams == nil {
+		config.ConnConfig.RuntimeParams = map[string]string{}
+	}
+	config.ConnConfig.RuntimeParams["timezone"] = timezone.Zone
 
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

@@ -10,7 +10,11 @@ import (
 // database, and so the pgx implementation stays swappable.
 type UserRepository interface {
 	CreateUser(ctx context.Context, user *User) error
-	GetUserByUsername(ctx context.Context, username string) (*User, error)
+
+	// GetUserByIdentifier matches either the username or the email column. Both
+	// are stored lower-case, so the service normalises the identifier first.
+	GetUserByIdentifier(ctx context.Context, identifier string) (*User, error)
+
 	GetUserByID(ctx context.Context, id int64) (*User, error)
 
 	// RecordFailedLogin applies the brute-force throttle policy supplied by the
@@ -19,6 +23,10 @@ type UserRepository interface {
 
 	// RecordSuccessfulLogin clears throttle state and stamps last_login_at.
 	RecordSuccessfulLogin(ctx context.Context, userID int64) error
+
+	// UpdatePassword replaces the stored hash and clears the throttle state.
+	// It returns ErrUserNotFound when the row no longer exists.
+	UpdatePassword(ctx context.Context, userID int64, passwordHash string) error
 }
 
 // RefreshTokenRepository is the persistence contract for refresh-token sessions.
