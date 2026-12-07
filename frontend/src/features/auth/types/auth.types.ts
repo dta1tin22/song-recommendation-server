@@ -19,6 +19,13 @@ export type LoginResult = {
   user: AuthUser;
 };
 
+/** The body of POST /api/v1/auth/register. Role is never sent: the server forces "user". */
+export type RegisterInput = {
+  username: string;
+  email: string;
+  password: string;
+};
+
 /** The payload of POST /api/v1/auth/refresh: no user object is returned. */
 export type RefreshResult = {
   token: string;

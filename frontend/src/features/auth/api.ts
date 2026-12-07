@@ -1,4 +1,4 @@
-import type { LoginResult, RefreshResult } from "./types/auth.types";
+import type { LoginResult, RefreshResult, RegisterInput } from "./types/auth.types";
 
 /**
  * Same-origin base path. Vite proxies `/api` to the backend in development and
@@ -82,6 +82,23 @@ async function postWithAuth(
   return response;
 }
 
+/**
+ * Unauthenticated POST for endpoints whose body the caller does not need (the
+ * reset endpoints answer 202 with a fixed message or 204 with nothing).
+ */
+async function postIgnoringBody(path: string, body: unknown): Promise<void> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    cache: "no-store",
+  });
+
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+}
+
 /** The API accepts either form in the `username` wire field. */
 export type LoginInput = {
   /** A username or an email address. */
@@ -93,6 +110,18 @@ export type LoginInput = {
 export function login(input: LoginInput): Promise<LoginResult> {
   return postJSON<LoginResult>("/auth/login", {
     username: input.identifier,
+    password: input.password,
+  });
+}
+
+/**
+ * Creates an account. The API answers 201 with the new user but no tokens, so
+ * the caller signs in afterwards with `login` to obtain a session.
+ */
+export function register(input: RegisterInput): Promise<void> {
+  return postIgnoringBody("/auth/register", {
+    username: input.username,
+    email: input.email,
     password: input.password,
   });
 }
