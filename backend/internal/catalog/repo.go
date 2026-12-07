@@ -2,17 +2,14 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pgvector/pgvector-go"
 )
-
-// fallbackMatchConfidence is the placeholder relevance score attached to every
-// fallback recommendation until the vector engine exists. The detail lookup
-// keeps the 0.95 placeholder from the mappers: it is a direct read, not a
-// matching operation.
-const fallbackMatchConfidence = 0.85
 
 // trackDetailQuery selects the columns the detail mappers consume plus the
 // columns of every recording variant. A track with N variants returns N rows;
@@ -32,20 +29,40 @@ const trackDetailQuery = `
 	ORDER BY v.id
 `
 
-// similarTracksFallbackQuery chooses a random page from the catalog, excluding
-// the seed and every requested ID. ORDER BY random() is a full scan and sort,
-// which is acceptable only because this is a temporary fallback for the missing
-// vector engine.
+// seedEmbeddingQuery resolves the seed track's L2-normalized embedding. The
+// primary key of track_embeddings is (track_id, model_version), so a track can
+// carry one vector per model version: the newest version wins, and its value is
+// threaded into similarTracksQuery so seed and candidates are never compared
+// across model versions.
+const seedEmbeddingQuery = `
+	SELECT model_version, embedding
+	FROM track_embeddings
+	WHERE track_id = $1
+	ORDER BY model_version DESC
+	LIMIT 1
+`
+
+// similarTracksQuery ranks the catalog by cosine distance to the seed vector.
 //
-// The COALESCE is load-bearing: pgx encodes a nil []int64 as SQL NULL, and
-// `id = ANY(NULL)` matches nothing, which would silently empty every response.
-// buildExcludedIDs already guarantees a non-nil slice; this is a second guard.
-const similarTracksFallbackQuery = `
-	SELECT id, primary_mbid, title, artist_display, primary_album, duration_ms
-	FROM tracks
-	WHERE NOT (id = ANY(COALESCE($1::bigint[], '{}'::bigint[])))
-	ORDER BY random()
-	LIMIT $2
+// The seed embedding is a bind parameter rather than a CTE or scalar subquery:
+// pgvector only uses the HNSW index when the ORDER BY distance is computed
+// against a constant or a bound parameter, so a subquery here would silently
+// degrade into a sequential scan plus sort.
+//
+// `<=>` is cosine distance, so ascending order is most-similar-first and the
+// similarity score the API exposes is 1 - distance. The COALESCE is
+// load-bearing: pgx encodes a nil []int64 as SQL NULL, and `id = ANY(NULL)`
+// matches nothing, which would silently empty every response. buildExcludedIDs
+// guarantees a non-nil slice; this is a second guard.
+const similarTracksQuery = `
+	SELECT t.id, t.primary_mbid, t.title, t.artist_display, t.primary_album,
+	       t.duration_ms, 1 - (e.embedding <=> $2::halfvec) AS match_confidence
+	FROM track_embeddings e
+	JOIN tracks t ON t.id = e.track_id
+	WHERE e.model_version = $3
+	  AND NOT (e.track_id = ANY(COALESCE($1::bigint[], '{}'::bigint[])))
+	ORDER BY e.embedding <=> $2::halfvec
+	LIMIT $4
 `
 
 // PostgresRepository is the pgx-backed Repository. It is read-only: catalog
@@ -145,10 +162,17 @@ func (r *PostgresRepository) GetTrackDetail(ctx context.Context, id int64) (*Tra
 	return detail, nil
 }
 
-// GetSimilarTracks returns a random page of the catalog, excluding the seed and
-// excludeIDs. The seed's metadata is intentionally ignored: until the matcher
-// and vector engine exist there is nothing to compare it against, so only a
-// seed carrying its own TrackID can be excluded from the result.
+// GetSimilarTracks returns up to limit tracks ordered by cosine similarity to
+// the seed's embedding, excluding the seed itself and excludeIDs.
+//
+// Only a seed carrying a TrackID can be answered: embeddings are indexed per
+// track, so a metadata-only seed (the external-plugin form) has nothing to
+// compare against and gets an empty page. That is deliberately not a random
+// page, which would look like a recommendation without being one.
+//
+// A seed TrackID that matches no row, or a track that has no embedding yet, is
+// ErrTrackNotFound: from the caller's side both mean "unknown seed". Every other
+// failure is wrapped so infrastructure problems are never disguised as a miss.
 //
 // limit is normalized by the service; a non-positive value still returns an
 // empty page here rather than an unbounded query, and an empty page is always
@@ -158,9 +182,25 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 		return []TrackSummaryDTO{}, nil
 	}
 
+	if seed.TrackID == nil || *seed.TrackID <= 0 {
+		return []TrackSummaryDTO{}, nil
+	}
+
+	var (
+		modelVersion int16
+		embedding    pgvector.HalfVector
+	)
+	if err := r.pool.QueryRow(ctx, seedEmbeddingQuery, *seed.TrackID).Scan(&modelVersion, &embedding); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrTrackNotFound
+		}
+
+		return nil, fmt.Errorf("get similar tracks: resolve seed embedding: %w", err)
+	}
+
 	excluded := buildExcludedIDs(seed, excludeIDs)
 
-	rows, err := r.pool.Query(ctx, similarTracksFallbackQuery, excluded, limit)
+	rows, err := r.pool.Query(ctx, similarTracksQuery, excluded, embedding, modelVersion, limit)
 	if err != nil {
 		return nil, fmt.Errorf("get similar tracks: %w", err)
 	}
@@ -168,7 +208,10 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 
 	tracks := make([]TrackSummaryDTO, 0, limit)
 	for rows.Next() {
-		var track Track
+		var (
+			track      Track
+			similarity float64
+		)
 		if err := rows.Scan(
 			&track.ID,
 			&track.PrimaryMBID,
@@ -176,11 +219,14 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 			&track.ArtistDisplay,
 			&track.PrimaryAlbum,
 			&track.DurationMS,
+			&similarity,
 		); err != nil {
 			return nil, fmt.Errorf("get similar tracks: scan row: %w", err)
 		}
 
-		tracks = append(tracks, toSimilarSummary(&track))
+		summary := ToSummary(&track)
+		summary.MatchConfidence = normalizeMatchConfidence(similarity)
+		tracks = append(tracks, summary)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("get similar tracks: %w", err)
@@ -219,13 +265,17 @@ func buildExcludedIDs(seed TrackSeedInput, excludeIDs []int64) []int64 {
 	return excluded
 }
 
-// toSimilarSummary maps a fallback row onto the list view and replaces the
-// mapper's placeholder with the fallback confidence.
-func toSimilarSummary(track *Track) TrackSummaryDTO {
-	summary := ToSummary(track)
-	summary.MatchConfidence = fallbackMatchConfidence
+// normalizeMatchConfidence clamps a cosine similarity to the contract's 0..1
+// range and rounds it to four decimals.
+//
+// The clamp is defensive, not cosmetic: the vectors are half precision, so a
+// near-identical pair can score 1.0001 and a near-orthogonal one -0.0002, while
+// the contract declares matchConfidence as minimum 0 / maximum 1. Four decimals
+// keeps distinct neighbours distinct; two would collapse them.
+func normalizeMatchConfidence(similarity float64) float64 {
+	clamped := math.Max(0, math.Min(1, similarity))
 
-	return summary
+	return math.Round(clamped*10000) / 10000
 }
 
 // stringOrEmpty and roundVariantScore keep the variant assembly free of nil

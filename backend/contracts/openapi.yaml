@@ -47,8 +47,9 @@ info:
       represented losslessly in JavaScript. Request IDs (the seed and
       `exclude_track_ids`) are JSON numbers.
     - `matchConfidence` is a recommendation-layer score with no database column.
-      Detail lookups return a constant `0.95`; fallback similar-track lookups
-      return `0.85` until the matcher and vector engine exist.
+      Detail lookups return a constant `0.95`; similar-track lookups return the
+      cosine similarity between the seed and candidate embeddings
+      (`1 - cosine distance`), clamped to `0..1`.
     - `relatedVariants` is read from `track_recording_variants` in insertion
       order. `appearedInAlbums` stays `[]` until `releases_summary` is typed and
       parsed.
@@ -749,11 +750,16 @@ paths:
         catalog ID, plugin-supplied metadata or an AcoustID fingerprint; only a
         `trackId` would fit in a path parameter.
 
-        The vector engine is not implemented yet. The repository currently
-        returns a random subset of the catalog, honoring `exclude_track_ids`, the
-        seed's own `trackId` and `limit`. Seed metadata is accepted and validated
-        but does not yet influence the result, and every returned
-        `matchConfidence` is a constant `0.85`.
+        Ranking uses the stored L2-normalized track embeddings, so the result is
+        ordered by cosine distance to the seed's vector (ascending, i.e. most
+        similar first) and `matchConfidence` is `1 - distance`. Candidates are
+        ranked within the seed's embedding model version. `exclude_track_ids`,
+        the seed's own `trackId` and `limit` are all honored.
+
+        Only a seed carrying a `trackId` can be ranked: embeddings are indexed
+        per track, so a metadata-only seed returns an empty page. A `trackId`
+        that matches no track, or a track that has no embedding yet, is answered
+        as `404 not_found`.
 
         At least one of `seed.trackId`, `seed.title`, `seed.primaryMbid` or
         `seed.acoustidId` must be set.
@@ -807,14 +813,14 @@ paths:
                         artistDisplay: Aphex Twin
                         primaryAlbum: Windowlicker
                         durationMs: 363000
-                        matchConfidence: 0.85
+                        matchConfidence: 0.9312
                       - id: '3'
                         primaryMbid: '33333333-3333-4333-8333-333333333333'
                         title: Roygbiv
                         artistDisplay: Boards of Canada
                         primaryAlbum: Music Has the Right to Children
                         durationMs: 151000
-                        matchConfidence: 0.85
+                        matchConfidence: 0.8107
         '400':
           description: |
             The request was rejected.
@@ -1427,9 +1433,9 @@ components:
           maximum: 1
           description: |
             Relevance score between 0 and 1. It is a matcher output with no
-            database column: detail lookups return `0.95` and fallback
-            similar-track lookups return `0.85` until the matcher and vector
-            engine exist.
+            database column: detail lookups return a constant `0.95`, while
+            similar-track lookups return `1 - cosine distance` between the seed
+            and candidate embeddings, clamped to `0..1`.
           example: 0.95
 
     TrackDetail:
