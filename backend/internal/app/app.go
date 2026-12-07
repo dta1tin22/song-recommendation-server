@@ -14,7 +14,9 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/mail"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
 )
@@ -55,7 +57,19 @@ func Run(cfg *config.Config) {
 	defer stopSweep()
 	go loginCodes.SweepLoop(sweepCtx, time.Minute)
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler)
+	mailer, err := mail.New(cfg.Mail.Driver, cfg.Mail.APIKey, cfg.Mail.From)
+	if err != nil {
+		log.Fatalf("Create mailer: %v", err)
+	}
+
+	resetRepo := passwordreset.NewRepository(dbPool)
+	resetService := passwordreset.NewService(resetRepo, mailer, cfg.OAuth.FrontendURL, cfg.PasswordResetTTL, cfg.BCryptCost)
+	resetHandler := passwordreset.NewHandler(resetService)
+	// Reset emails are sent in the background; let any that are still in flight
+	// finish when the server stops.
+	defer resetService.Wait()
+
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),
