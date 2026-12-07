@@ -94,7 +94,7 @@ tags:
   - name: Tracks
     description: Public track metadata.
   - name: Catalog
-    description: Public similar-track lookups backed by PostgreSQL.
+    description: Public search suggestions and similar-track lookups backed by PostgreSQL.
 
 servers:
   - url: http://localhost:8080
@@ -1326,6 +1326,58 @@ paths:
                       code: internal_error
                       message: internal server error
 
+  /api/v1/search/suggest:
+    get:
+      tags:
+        - Catalog
+      summary: Search-box suggestions
+      description: |
+        Public. Returns tracks in which every word of `q` appears in the title
+        or the artist. Matching ignores case, punctuation and full-width forms,
+        but not diacritics. Order: exact title, title prefix, artist prefix,
+        then other matches. Tracks with the same title and artist appear once.
+        Only the first 8 words are used.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Search text. Blank or punctuation-only returns an empty list.
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 8
+      responses:
+        '200':
+          description: Matching tracks, best first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestTracksResponse'
+        '400':
+          description: "`q` longer than 100 characters, or `limit` outside 1 to 20 (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: More than 300 requests in a minute from one client address (`too_many_requests`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure (`internal_error`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/tracks/{id}:
     get:
       tags:
@@ -2143,6 +2195,32 @@ components:
             excluded.
           items:
             $ref: '#/components/schemas/TrackSummary'
+
+    SuggestTracksResponse:
+      type: object
+      required:
+        - tracks
+      properties:
+        tracks:
+          type: array
+          description: Never null.
+          items:
+            $ref: '#/components/schemas/TrackSuggestion'
+
+    TrackSuggestion:
+      type: object
+      required:
+        - id
+        - title
+        - artistDisplay
+      properties:
+        id:
+          type: string
+          example: '42'
+        title:
+          type: string
+        artistDisplay:
+          type: string
 
     ErrorResponse:
       type: object

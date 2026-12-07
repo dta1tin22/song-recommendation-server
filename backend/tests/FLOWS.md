@@ -744,6 +744,21 @@ approximate. A long `exclude_track_ids` list can leave the page shorter than
 
 ---
 
+## 4d. Search Suggestions Flow
+
+`GET /api/v1/search/suggest?q=&limit=` is public: no JWT and no API key.
+
+| Situation | Response |
+| --- | --- |
+| Every word of `q` is in a title or artist | `200`, exact title, then title prefix, artist prefix, others |
+| Blank or punctuation-only `q` | `200 {"tracks":[]}` |
+| `q` over 100 characters, or `limit` outside 1..20 | `400 invalid_input` |
+| More than 300 requests per minute from one address | `429 too_many_requests` |
+
+`limit` defaults to 8. Diacritics matter: `mi mi` does not find `Mì mì`.
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:

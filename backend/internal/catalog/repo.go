@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -72,6 +73,47 @@ const similarTracksQuery = `
 // page (maxSimilarTracksLimit) with room for the excluded seed. SET LOCAL ends
 // with the transaction, so pooled connections keep the default.
 const setSearchBreadthQuery = `SET LOCAL hnsw.ef_search = 200`
+
+// likeEscaper neutralizes LIKE wildcards. Normalized text keeps "_", which LIKE
+// would otherwise read as "any character".
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// buildSearchQuery builds the suggestion statement for a normalized query. Each
+// word gets its own predicate so the trigram indexes stay usable; only
+// placeholder numbers are concatenated into the SQL, never user text.
+//
+// Ranking: exact title, then title prefix, then artist prefix, then any other
+// match; shorter titles first within a tier. DISTINCT ON collapses rows that
+// would render as the same "title - artist" line, keeping the oldest.
+func buildSearchQuery(query string, limit int) (string, []any) {
+	prefix := likeEscaper.Replace(query) + "%"
+	args := []any{query, prefix, limit}
+
+	var where []string
+	for _, word := range strings.Fields(query) {
+		args = append(args, "%"+likeEscaper.Replace(word)+"%")
+		n := len(args)
+		where = append(where, fmt.Sprintf("(norm_title LIKE $%d OR norm_artist LIKE $%d)", n, n))
+	}
+
+	return `
+	SELECT id, title, artist_display
+	FROM (
+		SELECT DISTINCT ON (lower(title), lower(artist_display))
+		       id, title, artist_display, norm_title, norm_artist
+		FROM tracks
+		WHERE ` + strings.Join(where, " AND ") + `
+		ORDER BY lower(title), lower(artist_display), id
+	) matches
+	ORDER BY CASE
+	             WHEN norm_title = $1 THEN 0
+	             WHEN norm_title LIKE $2 THEN 1
+	             WHEN norm_artist LIKE $2 THEN 2
+	             ELSE 3
+	         END,
+	         length(norm_title), norm_title, id
+	LIMIT $3`, args
+}
 
 // PostgresRepository is the pgx-backed Repository. It is read-only: catalog
 // writes belong to the (not yet built) upload/indexing pipeline.
@@ -250,6 +292,34 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("get similar tracks: %w", err)
+	}
+
+	return tracks, nil
+}
+
+// SearchTracks returns typeahead matches for a normalized query.
+func (r *PostgresRepository) SearchTracks(ctx context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
+	if query == "" || limit <= 0 {
+		return []TrackSuggestionDTO{}, nil
+	}
+
+	sql, args := buildSearchQuery(query, limit)
+	rows, err := r.pool.Query(ctx, sql, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search tracks: %w", err)
+	}
+	defer rows.Close()
+
+	tracks := make([]TrackSuggestionDTO, 0, limit)
+	for rows.Next() {
+		var track TrackSuggestionDTO
+		if err := rows.Scan(&track.ID, &track.Title, &track.ArtistDisplay); err != nil {
+			return nil, fmt.Errorf("search tracks: scan row: %w", err)
+		}
+		tracks = append(tracks, track)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("search tracks: %w", err)
 	}
 
 	return tracks, nil

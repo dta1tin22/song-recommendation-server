@@ -89,3 +89,39 @@ func TestGetSimilarTracksRejectsWrongMethod(t *testing.T) {
 		t.Fatalf("GET /tracks/similar = %d, want 405", rec.Code)
 	}
 }
+
+func getSuggest(router http.Handler, query string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/search/suggest?"+query, nil))
+
+	return rec
+}
+
+func TestSuggestTracks(t *testing.T) {
+	rec := getSuggest(newCatalogRouter(), "q=roygbiv")
+
+	want := `{"tracks":[{"id":"3","title":"Roygbiv","artistDisplay":"Boards of Canada"}]}`
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
+		t.Fatalf("GET /search/suggest = %d %s, want 200 %s", rec.Code, rec.Body.String(), want)
+	}
+}
+
+func TestSuggestTracksInvalidLimit(t *testing.T) {
+	for _, limit := range []string{"abc", "0", "-1", "21"} {
+		if rec := getSuggest(newCatalogRouter(), "q=xtal&limit="+limit); rec.Code != http.StatusBadRequest {
+			t.Errorf("limit=%s = %d, want 400", limit, rec.Code)
+		}
+	}
+}
+
+func TestSuggestTracksRateLimit(t *testing.T) {
+	router := newCatalogRouter()
+	for i := 1; i <= 300; i++ {
+		if code := getSuggest(router, "q=xtal").Code; code != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200", i, code)
+		}
+	}
+	if code := getSuggest(router, "q=xtal").Code; code != http.StatusTooManyRequests {
+		t.Errorf("request 301 = %d, want 429", code)
+	}
+}

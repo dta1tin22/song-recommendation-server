@@ -55,6 +55,14 @@ type TrackSummaryDTO struct {
 	MatchConfidence float64 `json:"matchConfidence"`
 }
 
+// TrackSuggestionDTO is one typeahead result. It carries only what the search
+// box renders ("title - artist") and the id needed to open the track.
+type TrackSuggestionDTO struct {
+	ID            int64  `json:"id,string"`
+	Title         string `json:"title"`
+	ArtistDisplay string `json:"artistDisplay"`
+}
+
 // TrackDetailDTO is the single-track view. Embedding TrackSummaryDTO mirrors
 // the TypeScript "extends" relationship: encoding/json promotes the embedded
 // fields, so the JSON is flat.

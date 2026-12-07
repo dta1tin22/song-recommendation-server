@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"strings"
 )
 
 // matchConfidencePlaceholder is the relevance score attached to every summary
@@ -117,6 +118,30 @@ func (r *MockRepository) GetSimilarTracks(_ context.Context, seed TrackSeedInput
 		tracks = append(tracks, ToSummary(track))
 		if len(tracks) == limit {
 			break
+		}
+	}
+
+	return tracks, nil
+}
+
+// SearchTracks matches every word of query against the mock titles and artists,
+// in catalog order.
+func (r *MockRepository) SearchTracks(_ context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
+	tracks := []TrackSuggestionDTO{}
+	for _, track := range mockTracks {
+		if len(tracks) >= limit {
+			break
+		}
+
+		matched := true
+		for _, word := range strings.Fields(query) {
+			if !strings.Contains(track.NormTitle, word) && !strings.Contains(track.NormArtist, word) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			tracks = append(tracks, TrackSuggestionDTO{ID: track.ID, Title: track.Title, ArtistDisplay: track.ArtistDisplay})
 		}
 	}
 

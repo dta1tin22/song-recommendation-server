@@ -12,6 +12,10 @@ import (
 // fakeRepository records what the service asked for, so the tests assert on the
 // normalized values rather than on the mock catalog's contents.
 type fakeRepository struct {
+	searchQuery string
+	searchLimit int
+	searchCalls int
+
 	detail     *catalog.TrackDetailDTO
 	detailErr  error
 	summaries  []catalog.TrackSummaryDTO
@@ -22,6 +26,12 @@ type fakeRepository struct {
 	gotSeed       catalog.TrackSeedInput
 	gotExcludeIDs []int64
 	gotLimit      int
+}
+
+func (f *fakeRepository) SearchTracks(_ context.Context, query string, limit int) ([]catalog.TrackSuggestionDTO, error) {
+	f.searchQuery, f.searchLimit = query, limit
+	f.searchCalls++
+	return nil, nil
 }
 
 func (f *fakeRepository) GetTrackDetail(_ context.Context, _ int64) (*catalog.TrackDetailDTO, error) {
@@ -231,5 +241,55 @@ func TestServiceSimilarTracksNormalizesNilResult(t *testing.T) {
 	}
 	if len(tracks) != 0 {
 		t.Errorf("len(tracks) = %d, want 0", len(tracks))
+	}
+}
+
+func TestServiceSuggestTracksNormalizesQuery(t *testing.T) {
+	cases := map[string]string{
+		"  World’s END  ":          "world s end",
+		"Azalea - xi":              "azalea xi",
+		"ｉｓｏｐｈｏｔｅ":                "isophote",
+		"Weiß Mì":                  "weiss mì",
+		"a b c d e f g h i j":      "a b c d e f g h",
+		"ALLNIGHT_DANCER (Remix)!": "allnight_dancer remix",
+	}
+	for input, want := range cases {
+		repo := &fakeRepository{}
+		got, err := catalog.NewService(repo).SuggestTracks(context.Background(), input, 0)
+		if err != nil {
+			t.Fatalf("SuggestTracks(%q): %v", input, err)
+		}
+		if repo.searchQuery != want || repo.searchLimit != 8 {
+			t.Errorf("SuggestTracks(%q) searched (%q, %d), want (%q, 8)", input, repo.searchQuery, repo.searchLimit, want)
+		}
+		if got == nil {
+			t.Errorf("SuggestTracks(%q) = nil, want an empty slice", input)
+		}
+	}
+}
+
+func TestServiceSuggestTracksSkipsRepository(t *testing.T) {
+	for _, input := range []string{"", "   ", "♥×♥"} {
+		repo := &fakeRepository{}
+		got, err := catalog.NewService(repo).SuggestTracks(context.Background(), input, 0)
+		if err != nil || got == nil || len(got) != 0 || repo.searchCalls != 0 {
+			t.Errorf("SuggestTracks(%q) = (%v, %v), calls = %d", input, got, err, repo.searchCalls)
+		}
+	}
+}
+
+func TestServiceSuggestTracksRejectsBadInput(t *testing.T) {
+	svc := catalog.NewService(&fakeRepository{})
+	for name, call := range map[string]struct {
+		query string
+		limit int
+	}{
+		"negative limit": {"a", -1},
+		"limit too big":  {"a", 21},
+		"query too long": {strings.Repeat("a", 101), 0},
+	} {
+		if _, err := svc.SuggestTracks(context.Background(), call.query, call.limit); !errors.Is(err, catalog.ErrInvalidInput) {
+			t.Errorf("%s: error = %v, want ErrInvalidInput", name, err)
+		}
 	}
 }

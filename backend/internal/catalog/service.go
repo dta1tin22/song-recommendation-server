@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -15,6 +16,12 @@ const (
 	// maxExcludedTracks bounds the exclusion list. The mock does not need it, but
 	// the real query will, and rejecting here keeps the contract stable.
 	maxExcludedTracks = 200
+
+	defaultSuggestionsLimit = 8
+	maxSuggestionsLimit     = 20
+	// maxSearchRunes and maxSearchWords bound the size of the search statement.
+	maxSearchRunes = 100
+	maxSearchWords = 8
 )
 
 // Service owns catalog policy: id and page-size validation, seed validation and
@@ -75,6 +82,40 @@ func (s *Service) SimilarTracks(ctx context.Context, seed TrackSeedInput, exclud
 	// Keep the JSON contract stable: an empty page is [], never null.
 	if tracks == nil {
 		tracks = []TrackSummaryDTO{}
+	}
+
+	return tracks, nil
+}
+
+// SuggestTracks returns typeahead matches for query. A query with nothing
+// searchable in it (blank, or punctuation only) is an empty page, not an error:
+// it is an ordinary state of a search box being typed into.
+func (s *Service) SuggestTracks(ctx context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
+	switch {
+	case limit == 0:
+		limit = defaultSuggestionsLimit
+	case limit < 0 || limit > maxSuggestionsLimit:
+		return nil, fmt.Errorf("%w: limit must be between 1 and %d", ErrInvalidInput, maxSuggestionsLimit)
+	}
+
+	if utf8.RuneCountInString(query) > maxSearchRunes {
+		return nil, fmt.Errorf("%w: q must be at most %d characters", ErrInvalidInput, maxSearchRunes)
+	}
+
+	words := strings.Fields(normalizeText(query))
+	if len(words) == 0 {
+		return []TrackSuggestionDTO{}, nil
+	}
+	if len(words) > maxSearchWords {
+		words = words[:maxSearchWords]
+	}
+
+	tracks, err := s.tracks.SearchTracks(ctx, strings.Join(words, " "), limit)
+	if err != nil {
+		return nil, err
+	}
+	if tracks == nil {
+		tracks = []TrackSuggestionDTO{}
 	}
 
 	return tracks, nil

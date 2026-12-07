@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,10 @@ const (
 	// one call per track page.
 	similarPerIP       = 120
 	similarLimitWindow = time.Minute
+
+	// The search box calls this as the user types, so the budget is larger.
+	suggestPerIP       = 300
+	suggestLimitWindow = time.Minute
 )
 
 // Handler exposes the catalog endpoints. They are public, so nothing here reads
@@ -27,20 +32,23 @@ type Handler struct {
 	svc *Service
 
 	similarByIP *ratelimit.Limiter
+	suggestByIP *ratelimit.Limiter
 }
 
 func NewHandler(svc *Service) *Handler {
 	return &Handler{
 		svc:         svc,
 		similarByIP: ratelimit.New(similarPerIP, similarLimitWindow),
+		suggestByIP: ratelimit.New(suggestPerIP, suggestLimitWindow),
 	}
 }
 
 // Routes registers the catalog paths relative to their mount point. Track
-// metadata lives in the track package; this handler only owns the
-// similar-track lookup.
+// metadata lives in the track package; this handler owns the similar-track
+// lookup and the search suggestions.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/tracks/similar", h.SimilarTracks)
+	r.Get("/search/suggest", h.SuggestTracks)
 }
 
 // seedRequest is the wire form of a seed track. Field names are camelCase for
@@ -104,6 +112,38 @@ func (h *Handler) SimilarTracks(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httpx.WriteJSON(w, http.StatusOK, similarTracksResponse{Tracks: tracks})
+}
+
+type suggestTracksResponse struct {
+	Tracks []TrackSuggestionDTO `json:"tracks"`
+}
+
+// SuggestTracks handles GET /api/v1/search/suggest?q=&limit=.
+func (h *Handler) SuggestTracks(w http.ResponseWriter, r *http.Request) {
+	if !h.suggestByIP.Allow(httpx.ClientIP(r)) {
+		httpx.WriteError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests, try again later")
+		return
+	}
+
+	params := r.URL.Query()
+
+	limit := 0
+	if raw := params.Get("limit"); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 {
+			httpx.WriteError(w, http.StatusBadRequest, "invalid_input", "limit must be a positive integer")
+			return
+		}
+		limit = value
+	}
+
+	tracks, err := h.svc.SuggestTracks(r.Context(), params.Get("q"), limit)
+	if err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusOK, suggestTracksResponse{Tracks: tracks})
 }
 
 // writeCatalogError maps catalog domain errors onto HTTP status codes. Only
