@@ -54,18 +54,14 @@ func TestNextRecommendationsRouteRemoved(t *testing.T) {
 	}
 }
 
-// TestGetSimilarTracksFallsBackToDetail documents the chi routing quirk: the
-// static segment only carries POST, so a GET backtracks to /tracks/{id} with
-// id "similar" and is answered as a track-detail miss.
-func TestGetSimilarTracksFallsBackToDetail(t *testing.T) {
+// TestGetSimilarTracksRejectsWrongMethod pins that the catalog handler no
+// longer owns GET /tracks/{id}: only POST /tracks/similar is registered here.
+func TestGetSimilarTracksRejectsWrongMethod(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/tracks/similar", nil)
 	rec := httptest.NewRecorder()
 	newCatalogRouter().ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET /tracks/similar = %d, want 404", rec.Code)
-	}
-	if !strings.Contains(rec.Body.String(), "track not found") {
-		t.Errorf("body = %s, want the track-detail miss", rec.Body.String())
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /tracks/similar = %d, want 405", rec.Code)
 	}
 }

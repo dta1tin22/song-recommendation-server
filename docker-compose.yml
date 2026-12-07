@@ -24,6 +24,13 @@ services:
       context: ./backend
     ports:
       - "8080:8080"
+    # Google OAuth credentials are private, so they come from the same .env the
+    # backend loads locally instead of being duplicated as compose literals.
+    # required: false keeps `docker compose up` working for someone without them
+    # (the API itself still refuses to start until they are configured).
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       PORT: "8080"
       # Container-to-container: use the db service name and internal port 5432, not localhost:5433.

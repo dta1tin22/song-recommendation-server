@@ -14,11 +14,21 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/mail"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/timezone"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 )
 
 func Run(cfg *config.Config) {
+	// Before the pool is opened, so pgx decodes timestamptz into this location.
+	if err := timezone.Configure(); err != nil {
+		log.Fatalf("Load time zone %s: %v", timezone.Zone, err)
+	}
+
 	ctx := context.Background()
 	dbPool := postgres.NewPool(ctx, cfg.DBUrl)
 	defer dbPool.Close()
@@ -29,16 +39,48 @@ func Run(cfg *config.Config) {
 	// The interface-typed variable is the seam: the catalog reads Postgres, and
 	// a future implementation can replace it without touching the rest of the
 	// composition root.
-	var trackRepo catalog.Repository = catalog.NewRepository(dbPool)
+	var catalogRepo catalog.Repository = catalog.NewRepository(dbPool)
+	var metadataRepo track.Repository = track.NewRepository(dbPool)
 
 	authService := auth.NewService(userRepo, refreshRepo, cfg.JWTSecret, cfg.JWTTTL, cfg.RefreshTokenTTL, cfg.BCryptCost)
 	authHandler := auth.NewHandler(authService)
 	apiKeyService := apikey.NewService(apiKeyRepo)
 	apiKeyHandler := apikey.NewHandler(apiKeyService)
-	catalogService := catalog.NewService(trackRepo)
+	catalogService := catalog.NewService(catalogRepo)
 	catalogHandler := catalog.NewHandler(catalogService)
+	metadataService := track.NewService(metadataRepo)
+	metadataHandler := track.NewHandler(metadataService)
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, catalogHandler)
+	oauthRepo := oauth.NewRepository(dbPool)
+	googleProvider := oauth.NewGoogleProvider(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.RedirectURL)
+	loginCodes := oauth.NewMemoryLoginCodeStore(oauth.LoginCodeTTL)
+	oauthService := oauth.NewService(oauthRepo, googleProvider, authService, loginCodes)
+	oauthHandler := oauth.NewHandler(oauthService, oauth.HandlerConfig{
+		FrontendURL:  cfg.OAuth.FrontendURL,
+		StateTTL:     cfg.OAuth.StateTTL,
+		CookieSecret: []byte(cfg.OAuth.CookieSecret),
+		CookieSecure: cfg.OAuth.CookieSecure,
+	})
+
+	// The code store sweeps on write, but an idle server must still release
+	// entries abandoned by users who never loaded the callback page.
+	sweepCtx, stopSweep := context.WithCancel(ctx)
+	defer stopSweep()
+	go loginCodes.SweepLoop(sweepCtx, time.Minute)
+
+	mailer, err := mail.New(cfg.Mail.Driver, cfg.Mail.APIKey, cfg.Mail.From)
+	if err != nil {
+		log.Fatalf("Create mailer: %v", err)
+	}
+
+	resetRepo := passwordreset.NewRepository(dbPool)
+	resetService := passwordreset.NewService(resetRepo, mailer, cfg.OAuth.FrontendURL, cfg.PasswordResetTTL, cfg.BCryptCost)
+	resetHandler := passwordreset.NewHandler(resetService)
+	// Reset emails are sent in the background; let any that are still in flight
+	// finish when the server stops.
+	defer resetService.Wait()
+
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, catalogHandler, metadataHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

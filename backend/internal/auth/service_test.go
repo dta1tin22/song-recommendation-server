@@ -46,12 +46,17 @@ type fakeUserRepository struct {
 	// onFailedLogin lets a test simulate the repository's threshold behaviour
 	// (i.e. the account actually becoming locked on the Nth attempt).
 	onFailedLogin func()
+
+	updatePasswordErr   error
+	updatePasswordCalls int
+	updatedUserID       int64
+	updatedHash         string
 }
 
 func (f *fakeUserRepository) CreateUser(context.Context, *auth.User) error { return nil }
 
-func (f *fakeUserRepository) GetUserByUsername(_ context.Context, username string) (*auth.User, error) {
-	if f.user == nil || f.user.Username != username {
+func (f *fakeUserRepository) GetUserByIdentifier(_ context.Context, identifier string) (*auth.User, error) {
+	if f.user == nil || (f.user.Username != identifier && f.user.Email != identifier) {
 		return nil, auth.ErrUserNotFound
 	}
 	return f.user, nil
@@ -80,6 +85,20 @@ func (f *fakeUserRepository) RecordFailedLogin(_ context.Context, _ int64, maxAt
 func (f *fakeUserRepository) RecordSuccessfulLogin(context.Context, int64) error {
 	f.successCalls++
 	return f.recordSuccessErr
+}
+
+func (f *fakeUserRepository) UpdatePassword(_ context.Context, userID int64, passwordHash string) error {
+	f.updatePasswordCalls++
+	if f.updatePasswordErr != nil {
+		return f.updatePasswordErr
+	}
+	f.updatedUserID = userID
+	f.updatedHash = passwordHash
+	// Mirror the database so a follow-up Login sees the new hash.
+	if f.user != nil && f.user.ID == userID {
+		f.user.PasswordHash = passwordHash
+	}
+	return nil
 }
 
 // fakeRefreshRepository is an in-memory RefreshTokenRepository keyed by hash,
@@ -183,7 +202,7 @@ func lockUntil(t *testing.T, user *auth.User, when time.Time) {
 
 func login(t *testing.T, svc *auth.Service, password string) (*auth.Result, error) {
 	t.Helper()
-	return svc.Login(context.Background(), auth.LoginInput{Username: "alice", Password: password})
+	return svc.Login(context.Background(), auth.LoginInput{Identifier: "alice", Password: password})
 }
 
 func parseRegisteredClaims(t *testing.T, raw string) *jwt.RegisteredClaims {
@@ -308,13 +327,55 @@ func TestLoginUnknownUserIsIndistinguishable(t *testing.T) {
 	}
 }
 
+// TestLoginAcceptsEmailIdentifier proves the same account can sign in with
+// either identifier, and that the email form is normalised (trim + lower-case)
+// before lookup just like a username.
+func TestLoginAcceptsEmailIdentifier(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	tokens := newFakeRefreshRepository()
+	svc := newService(users, tokens)
+
+	res, err := svc.Login(context.Background(), auth.LoginInput{
+		Identifier: "  Alice@Example.COM ",
+		Password:   testPassword,
+	})
+	if err != nil {
+		t.Fatalf("login by email: %v", err)
+	}
+	if res.User.Email != "alice@example.com" {
+		t.Fatalf("logged in as %q, want alice@example.com", res.User.Email)
+	}
+	if users.successCalls != 1 || len(tokens.creates) != 1 {
+		t.Fatal("email login must follow the same success path as username login")
+	}
+}
+
+// TestLoginWrongPasswordViaEmailStillThrottles makes sure email login is not a
+// way around the account-level lockout: the row found by email is the same row
+// the throttle is recorded against.
+func TestLoginWrongPasswordViaEmailStillThrottles(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+
+	_, err := svc.Login(context.Background(), auth.LoginInput{
+		Identifier: "alice@example.com",
+		Password:   "wrong-password",
+	})
+	if !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("want ErrInvalidCredentials, got %v", err)
+	}
+	if users.failedLoginCalls != 1 {
+		t.Fatalf("failed_login recorded %d times, want 1", users.failedLoginCalls)
+	}
+}
+
 func TestLoginEmptyInput(t *testing.T) {
 	svc := newService(&fakeUserRepository{}, newFakeRefreshRepository())
 
 	for _, in := range []auth.LoginInput{
-		{Username: "", Password: "x"},
-		{Username: "alice", Password: ""},
-		{Username: "  ", Password: "x"},
+		{Identifier: "", Password: "x"},
+		{Identifier: "alice", Password: ""},
+		{Identifier: "  ", Password: "x"},
 	} {
 		if _, err := svc.Login(context.Background(), in); !errors.Is(err, auth.ErrInvalidInput) {
 			t.Fatalf("want ErrInvalidInput for %+v, got %v", in, err)
@@ -347,10 +408,10 @@ func TestLoginIssuesHashedRefreshToken(t *testing.T) {
 	svc := newService(users, tokens)
 
 	res, err := svc.Login(context.Background(), auth.LoginInput{
-		Username:  "ALICE ",
-		Password:  testPassword,
-		UserAgent: "test-agent/1.0",
-		IPAddress: "203.0.113.7",
+		Identifier: "ALICE ",
+		Password:   testPassword,
+		UserAgent:  "test-agent/1.0",
+		IPAddress:  "203.0.113.7",
 	})
 	if err != nil {
 		t.Fatalf("login: %v", err)
@@ -402,7 +463,7 @@ func TestLoginOmitsBlankAuditColumns(t *testing.T) {
 	tokens := newFakeRefreshRepository()
 	svc := newService(users, tokens)
 
-	if _, err := svc.Login(context.Background(), auth.LoginInput{Username: "alice", Password: testPassword}); err != nil {
+	if _, err := svc.Login(context.Background(), auth.LoginInput{Identifier: "alice", Password: testPassword}); err != nil {
 		t.Fatalf("login: %v", err)
 	}
 
@@ -418,11 +479,11 @@ func TestLoginAccessTokensHaveUniqueJTI(t *testing.T) {
 	svc := newService(users, tokens)
 
 	ctx := context.Background()
-	first, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	first, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("first login: %v", err)
 	}
-	second, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	second, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("second login: %v", err)
 	}
@@ -496,7 +557,7 @@ func TestRefreshRotatesToken(t *testing.T) {
 	svc := newService(users, tokens)
 	ctx := context.Background()
 
-	first, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword, UserAgent: "agent", IPAddress: "203.0.113.7"})
+	first, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword, UserAgent: "agent", IPAddress: "203.0.113.7"})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -549,7 +610,7 @@ func TestRefreshRejectsReplayedToken(t *testing.T) {
 	svc := newService(users, newFakeRefreshRepository())
 	ctx := context.Background()
 
-	first, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	first, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -657,7 +718,7 @@ func TestLogoutDeletesSessionAndIsIdempotent(t *testing.T) {
 	svc := newService(users, tokens)
 	ctx := context.Background()
 
-	res, err := svc.Login(ctx, auth.LoginInput{Username: "alice", Password: testPassword})
+	res, err := svc.Login(ctx, auth.LoginInput{Identifier: "alice", Password: testPassword})
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -762,5 +823,184 @@ func TestLoginLockedTimingMatchesWrongPassword(t *testing.T) {
 		t.Fatalf("locked path is suspiciously faster than a wrong password (locked %v vs wrong %v): "+
 			"the bcrypt comparison is probably being skipped, which leaks lock state by timing",
 			lockedBest, wrongPasswordBest)
+	}
+}
+
+// --- change password -------------------------------------------------------
+
+func changePassword(t *testing.T, svc *auth.Service, current, next string) error {
+	t.Helper()
+	return svc.ChangePassword(context.Background(), 42, auth.ChangePasswordInput{
+		CurrentPassword: current,
+		NewPassword:     next,
+	})
+}
+
+func TestChangePasswordReplacesHash(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	tokens := newFakeRefreshRepository()
+	// A session that predates the change must survive it.
+	tokens.seed("existing-session", 42, time.Now().Add(time.Hour))
+	svc := newService(users, tokens)
+
+	const newPassword = "a brand new password"
+
+	if err := changePassword(t, svc, testPassword, newPassword); err != nil {
+		t.Fatalf("change password: %v", err)
+	}
+
+	if users.updatePasswordCalls != 1 {
+		t.Fatalf("password updated %d times, want 1", users.updatePasswordCalls)
+	}
+	if users.updatedUserID != 42 {
+		t.Fatalf("updated user %d, want 42", users.updatedUserID)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users.updatedHash), []byte(newPassword)); err != nil {
+		t.Fatalf("stored hash does not verify the new password: %v", err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users.updatedHash), []byte(testPassword)); err == nil {
+		t.Fatal("the old password must stop working")
+	}
+
+	// The login path must agree with the stored hash.
+	if _, err := login(t, svc, newPassword); err != nil {
+		t.Fatalf("login with the new password: %v", err)
+	}
+	if _, err := login(t, svc, testPassword); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("login with the old password: want ErrInvalidCredentials, got %v", err)
+	}
+
+	// Deliberately no session invalidation: this device and every other one
+	// keep their refresh tokens until they expire on their own.
+	if len(tokens.deletes) != 0 {
+		t.Fatalf("change password revoked %d sessions, want 0", len(tokens.deletes))
+	}
+	if _, ok := tokens.tokens[sha256Hex("existing-session")]; !ok {
+		t.Fatal("an existing session must survive a password change")
+	}
+}
+
+// TestChangePasswordAllowsSamePassword pins the chosen policy: reusing the
+// current password is accepted, and it is still re-hashed with a fresh salt.
+func TestChangePasswordAllowsSamePassword(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+	original := users.user.PasswordHash
+
+	if err := changePassword(t, svc, testPassword, testPassword); err != nil {
+		t.Fatalf("same password must be accepted, got %v", err)
+	}
+
+	if users.updatedHash == original {
+		t.Fatal("the password must be re-hashed, not written back unchanged")
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users.updatedHash), []byte(testPassword)); err != nil {
+		t.Fatalf("stored hash does not verify the password: %v", err)
+	}
+}
+
+func TestChangePasswordWrongCurrentPasswordThrottles(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+
+	err := changePassword(t, svc, "not-the-password", "another password")
+
+	if !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("want ErrInvalidCredentials, got %v", err)
+	}
+	if users.updatePasswordCalls != 0 {
+		t.Fatal("a wrong current password must not update anything")
+	}
+	if users.failedLoginCalls != 1 {
+		t.Fatalf("failed attempts recorded %d times, want 1", users.failedLoginCalls)
+	}
+	if users.lastMaxAttempts != 5 || users.lastLockDuration != 15*time.Minute {
+		t.Fatalf("throttle policy = (%d, %v), want (5, 15m)", users.lastMaxAttempts, users.lastLockDuration)
+	}
+}
+
+func TestChangePasswordLockedAccountRefuses(t *testing.T) {
+	user := newUser(t, testPassword)
+	lockUntil(t, user, time.Now().Add(10*time.Minute))
+	users := &fakeUserRepository{user: user}
+	svc := newService(users, newFakeRefreshRepository())
+
+	err := changePassword(t, svc, testPassword, "another password")
+
+	if !errors.Is(err, auth.ErrAccountLocked) {
+		t.Fatalf("want ErrAccountLocked, got %v", err)
+	}
+	if users.updatePasswordCalls != 0 || users.failedLoginCalls != 0 {
+		t.Fatal("a locked account must neither update nor advance the throttle")
+	}
+}
+
+func TestChangePasswordInactiveAccountRefuses(t *testing.T) {
+	user := newUser(t, testPassword)
+	user.IsActive = false
+	users := &fakeUserRepository{user: user}
+	svc := newService(users, newFakeRefreshRepository())
+
+	err := changePassword(t, svc, testPassword, "another password")
+
+	if !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("want ErrInvalidCredentials, got %v", err)
+	}
+	if users.updatePasswordCalls != 0 {
+		t.Fatal("an inactive account must not change its password")
+	}
+}
+
+func TestChangePasswordUnknownUser(t *testing.T) {
+	users := &fakeUserRepository{}
+	svc := newService(users, newFakeRefreshRepository())
+
+	err := changePassword(t, svc, testPassword, "another password")
+
+	if !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("want ErrInvalidCredentials, got %v", err)
+	}
+	if users.updatePasswordCalls != 0 {
+		t.Fatal("nothing to update for an unknown user")
+	}
+}
+
+func TestChangePasswordValidatesNewPassword(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+
+	for _, next := range []string{
+		"",
+		"short",
+		strings.Repeat("a", 73), // one past bcrypt's 72-byte limit
+	} {
+		if err := changePassword(t, svc, testPassword, next); !errors.Is(err, auth.ErrInvalidInput) {
+			t.Fatalf("new password %q: want ErrInvalidInput, got %v", next, err)
+		}
+	}
+	if users.updatePasswordCalls != 0 {
+		t.Fatal("invalid new passwords must not reach the database")
+	}
+}
+
+func TestChangePasswordRequiresBothFields(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	svc := newService(users, newFakeRefreshRepository())
+
+	if err := changePassword(t, svc, "", "another password"); !errors.Is(err, auth.ErrInvalidInput) {
+		t.Fatalf("blank current password: want ErrInvalidInput, got %v", err)
+	}
+	if users.updatePasswordCalls != 0 {
+		t.Fatal("blank input must not reach the database")
+	}
+}
+
+func TestChangePasswordReportsRepositoryFailure(t *testing.T) {
+	users := &fakeUserRepository{user: newUser(t, testPassword)}
+	users.updatePasswordErr = errors.New("update failed")
+	svc := newService(users, newFakeRefreshRepository())
+
+	if err := changePassword(t, svc, testPassword, "another password"); err == nil {
+		t.Fatal("an infrastructure failure must be reported")
 	}
 }

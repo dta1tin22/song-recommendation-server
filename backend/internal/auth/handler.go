@@ -3,12 +3,12 @@ package auth
 import (
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/identity"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -21,12 +21,20 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// Routes registers the auth endpoints on the supplied (already scoped) router.
+// Routes registers the public auth endpoints on the supplied (already scoped)
+// router.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/register", h.Register)
 	r.Post("/login", h.Login)
 	r.Post("/refresh", h.Refresh)
 	r.Post("/logout", h.Logout)
+}
+
+// ProtectedRoutes registers the endpoints that require a bearer token. The
+// router mounts this group behind auth.RequireAuth; the handler still treats a
+// missing identity as a wiring bug and answers 401 rather than trusting it.
+func (h *Handler) ProtectedRoutes(r chi.Router) {
+	r.Post("/password", h.ChangePassword)
 }
 
 type registerRequest struct {
@@ -35,9 +43,11 @@ type registerRequest struct {
 	Password string `json:"password"`
 }
 
+// loginRequest keeps the wire field named "username" for compatibility, but its
+// value may be either a username or an email address.
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Identifier string `json:"username"`
+	Password   string `json:"password"`
 }
 
 // refreshRequest is shared by /refresh and /logout: both authenticate the caller
@@ -46,9 +56,17 @@ type refreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
-// userResponse is an explicit view of a user. Building a dedicated struct (rather
+type changePasswordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// UserResponse is an explicit view of a user. Building a dedicated struct (rather
 // than serializing User) guarantees a new database column can never leak.
-type userResponse struct {
+//
+// It is exported so alternative sign-in methods (the Google flow) return the
+// exact same user shape as /login.
+type UserResponse struct {
 	ID            int64     `json:"id"`
 	Username      string    `json:"username"`
 	Email         string    `json:"email"`
@@ -58,12 +76,14 @@ type userResponse struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-type loginResponse struct {
+// LoginResponse is the payload /login returns and every other sign-in method
+// must reproduce byte for byte.
+type LoginResponse struct {
 	Token            string       `json:"token"`
 	ExpiresAt        time.Time    `json:"expires_at"`
 	RefreshToken     string       `json:"refresh_token"`
 	RefreshExpiresAt time.Time    `json:"refresh_token_expires_at"`
-	User             userResponse `json:"user"`
+	User             UserResponse `json:"user"`
 }
 
 // refreshResponse deliberately omits the user: a refresh only rotates
@@ -76,8 +96,9 @@ type refreshResponse struct {
 	RefreshExpiresAt time.Time `json:"refresh_token_expires_at"`
 }
 
-func newUserResponse(user *User) userResponse {
-	return userResponse{
+// NewUserResponse converts a User into its wire shape.
+func NewUserResponse(user *User) UserResponse {
+	return UserResponse{
 		ID:            user.ID,
 		Username:      user.Username,
 		Email:         user.Email,
@@ -85,6 +106,19 @@ func newUserResponse(user *User) userResponse {
 		IsActive:      user.IsActive,
 		EmailVerified: user.EmailVerified,
 		CreatedAt:     user.CreatedAt,
+	}
+}
+
+// NewLoginResponse builds the full login payload from a minted session. Both
+// /login and the Google /exchange endpoint use it so a client cannot tell which
+// method produced the tokens.
+func NewLoginResponse(result *Result) LoginResponse {
+	return LoginResponse{
+		Token:            result.Token,
+		ExpiresAt:        result.ExpiresAt,
+		RefreshToken:     result.RefreshToken,
+		RefreshExpiresAt: result.RefreshExpiresAt,
+		User:             NewUserResponse(result.User),
 	}
 }
 
@@ -106,7 +140,7 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusCreated, newUserResponse(user))
+	httpx.WriteJSON(w, http.StatusCreated, NewUserResponse(user))
 }
 
 // Login handles POST /login.
@@ -118,23 +152,17 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	result, err := h.svc.Login(r.Context(), LoginInput{
-		Username:  req.Username,
-		Password:  req.Password,
-		UserAgent: r.UserAgent(),
-		IPAddress: clientIP(r),
+		Identifier: req.Identifier,
+		Password:   req.Password,
+		UserAgent:  r.UserAgent(),
+		IPAddress:  clientIP(r),
 	})
 	if err != nil {
 		writeAuthError(w, err)
 		return
 	}
 
-	httpx.WriteJSON(w, http.StatusOK, loginResponse{
-		Token:            result.Token,
-		ExpiresAt:        result.ExpiresAt,
-		RefreshToken:     result.RefreshToken,
-		RefreshExpiresAt: result.RefreshExpiresAt,
-		User:             newUserResponse(result.User),
-	})
+	httpx.WriteJSON(w, http.StatusOK, NewLoginResponse(result))
 }
 
 // Refresh handles POST /refresh. The presented refresh token is consumed and
@@ -178,16 +206,38 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
-// clientIP extracts the peer address for the refresh-token audit column. No
-// ProxyHeaders/RealIP middleware is mounted, so RemoteAddr is the real peer and
-// trusting X-Forwarded-For here would let clients forge the recorded address.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		// Unparseable address: record nothing rather than a misleading value.
-		return ""
+// ChangePassword handles POST /password. The caller is authenticated by the
+// bearer token only; the current password in the body proves account ownership.
+// No tokens are minted or revoked, so every existing session stays signed in.
+func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+	userID, ok := identity.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
 	}
-	return host
+
+	var req changePasswordRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+
+	if err := h.svc.ChangePassword(r.Context(), userID, ChangePasswordInput{
+		CurrentPassword: req.CurrentPassword,
+		NewPassword:     req.NewPassword,
+	}); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusNoContent, nil)
+}
+
+// clientIP extracts the peer address for the refresh-token audit column. It
+// delegates to httpx so every feature records the same value the same way, and
+// so the "never trust proxy headers" rule has one definition.
+func clientIP(r *http.Request) string {
+	return httpx.ClientIP(r)
 }
 
 // writeAuthError maps domain errors onto HTTP status codes. Only truly

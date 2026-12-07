@@ -4,7 +4,6 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
@@ -23,10 +22,10 @@ func NewHandler(svc *Service) *Handler {
 	return &Handler{svc: svc}
 }
 
-// Routes registers the catalog paths relative to their mount point. Both live
-// under the same auth-protected group and the same resource root.
+// Routes registers the catalog paths relative to their mount point. Track
+// metadata lives in the public track package; this handler only owns the
+// authenticated similar-track lookup.
 func (h *Handler) Routes(r chi.Router) {
-	r.Get("/tracks/{id}", h.GetTrack)
 	r.Post("/tracks/similar", h.SimilarTracks)
 }
 
@@ -69,26 +68,6 @@ type similarTracksRequest struct {
 // of the applied limit) without changing the tracks representation.
 type similarTracksResponse struct {
 	Tracks []TrackSummaryDTO `json:"tracks"`
-}
-
-// GetTrack handles GET /api/v1/tracks/{id}.
-func (h *Handler) GetTrack(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if err != nil || id <= 0 {
-		// A non-numeric segment cannot name a track either, so both cases are
-		// the same 404. Keeping them identical stops the path from being used
-		// as a probe for which ids are syntactically valid.
-		httpx.WriteError(w, http.StatusNotFound, "not_found", "track not found")
-		return
-	}
-
-	detail, err := h.svc.GetTrackDetail(r.Context(), id)
-	if err != nil {
-		writeCatalogError(w, err)
-		return
-	}
-
-	httpx.WriteJSON(w, http.StatusOK, detail)
 }
 
 // SimilarTracks handles POST /api/v1/tracks/similar.

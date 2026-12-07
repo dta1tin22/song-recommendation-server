@@ -41,8 +41,9 @@ type RegisterInput struct {
 }
 
 type LoginInput struct {
-	Username string
-	Password string
+	// Identifier is either the account's username or its email address.
+	Identifier string
+	Password   string
 
 	// UserAgent and IPAddress are recorded on the issued refresh token for audit.
 	// Both are optional; empty values are stored as NULL.
@@ -60,6 +61,13 @@ type Result struct {
 
 type RefreshInput struct {
 	RefreshToken string
+}
+
+// ChangePasswordInput carries the proof of the current password plus its
+// replacement. Neither value is trimmed: spaces are significant in passwords.
+type ChangePasswordInput struct {
+	CurrentPassword string
+	NewPassword     string
 }
 
 // RefreshResult carries the rotated pair. The presented refresh token is spent
@@ -88,8 +96,9 @@ type Service struct {
 	refreshTTL time.Duration
 	bcryptCost int
 
-	// dummyHash is compared against when a username does not exist, so a failed
-	// login costs roughly the same whether or not the account is real.
+	// dummyHash is compared against when an identifier does not resolve to an
+	// account, so a failed login costs roughly the same whether or not the
+	// account is real.
 	dummyHash []byte
 }
 
@@ -114,7 +123,7 @@ func NewService(repo UserRepository, refresh RefreshTokenRepository, jwtSecret s
 // Register validates the input, hashes the password and persists a new user
 // with the 'user' role. Role is never taken from the request.
 func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error) {
-	username := normalizeUsername(in.Username)
+	username := normalizeIdentifier(in.Username)
 	email := strings.ToLower(strings.TrimSpace(in.Email))
 	password := in.Password // never trimmed: spaces are significant
 
@@ -150,15 +159,16 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error)
 }
 
 // Login verifies credentials, applies the brute-force throttle and issues an
-// access token plus a refresh token. Password and existence failures share
+// access token plus a refresh token. The identifier may be the account's
+// username or its email address. Password and existence failures share
 // ErrInvalidCredentials; only a locked account is reported distinctly.
 func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
-	username := normalizeUsername(in.Username)
-	if username == "" || in.Password == "" {
-		return nil, fmt.Errorf("%w: username and password are required", ErrInvalidInput)
+	identifier := normalizeIdentifier(in.Identifier)
+	if identifier == "" || in.Password == "" {
+		return nil, fmt.Errorf("%w: username or email and password are required", ErrInvalidInput)
 	}
 
-	user, err := s.repo.GetUserByUsername(ctx, username)
+	user, err := s.repo.GetUserByIdentifier(ctx, identifier)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) {
 			s.compareDummy(in.Password)
@@ -172,11 +182,14 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 	// happens, against the *real* hash, so a 423 costs the same as a 401; using
 	// dummyHash here would make the locked path measurably cheaper.
 	if user.LockedUntil != nil && user.LockedUntil.After(time.Now()) {
-		_ = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(in.Password))
+		// Burn the same work as a real comparison. comparePassword falls back to
+		// the dummy hash for passwordless (Google-only) accounts, which have no
+		// real hash to compare against.
+		_ = s.comparePassword(user, in.Password)
 		return nil, ErrAccountLocked
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(in.Password)); err != nil {
+	if !s.comparePassword(user, in.Password) {
 		// The attempt that reaches the threshold is still reported as a plain
 		// credential failure: telling the client "you just got locked" would
 		// confirm the threshold was hit. The next attempt sees ErrAccountLocked.
@@ -193,6 +206,16 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 		return nil, ErrInvalidCredentials
 	}
 
+	// Mint through the shared seam, so a password login and a Google login
+	// produce identical tokens and the same session bookkeeping.
+	return s.IssueSession(ctx, user, in.UserAgent, in.IPAddress)
+}
+
+// IssueSession mints the access + refresh token pair for an already
+// authenticated user. It is exported so the Google flow produces exactly the
+// same tokens as /login: same claims, same jti, same refresh-token policy. It
+// also clears the login throttle and stamps last_login_at.
+func (s *Service) IssueSession(ctx context.Context, user *User, userAgent, ipAddress string) (*Result, error) {
 	accessToken, expiresAt, err := s.generateToken(user)
 	if err != nil {
 		return nil, fmt.Errorf("generate token: %w", err)
@@ -201,7 +224,7 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 	// Issue the refresh token before clearing the lockout state. If the insert
 	// fails, the login fails and the account stays locked: fail closed rather than
 	// report success for a session that does not exist.
-	refreshToken, refreshExpiresAt, err := s.issueRefreshToken(ctx, user.ID, in.UserAgent, in.IPAddress)
+	refreshToken, refreshExpiresAt, err := s.issueRefreshToken(ctx, user.ID, userAgent, ipAddress)
 	if err != nil {
 		return nil, err
 	}
@@ -309,6 +332,62 @@ func (s *Service) Logout(ctx context.Context, refreshToken string) error {
 	return s.refresh.DeleteByHash(ctx, hashRefreshToken(raw))
 }
 
+// ChangePassword verifies the current password and replaces it with the new
+// one. It is only reachable behind authentication, so the current-password
+// check is what keeps a stolen access token from taking over the account.
+//
+// It deliberately does not touch refresh tokens: this session and every other
+// signed-in device stay authenticated until their own tokens expire. The new
+// password may equal the current one; it is still re-hashed with a fresh salt.
+func (s *Service) ChangePassword(ctx context.Context, userID int64, in ChangePasswordInput) error {
+	user, err := s.repo.GetUserByID(ctx, userID)
+	if err != nil {
+		// A token whose account was deleted is treated as an ordinary
+		// credential failure, not as a distinct state.
+		if errors.Is(err, ErrUserNotFound) {
+			return ErrInvalidCredentials
+		}
+		return err
+	}
+
+	if in.CurrentPassword == "" || in.NewPassword == "" {
+		return fmt.Errorf("%w: current and new password are required", ErrInvalidInput)
+	}
+
+	// RequireAuth is stateless and never re-checks users.is_active, so the
+	// service is the only place that can refuse a deactivated account.
+	if !user.IsActive {
+		return ErrInvalidCredentials
+	}
+
+	// Same order as Login: check the lock before judging the password, and burn
+	// a real bcrypt comparison either way so a 423 costs what a 401 costs.
+	if user.LockedUntil != nil && user.LockedUntil.After(time.Now()) {
+		_ = s.comparePassword(user, in.CurrentPassword)
+		return ErrAccountLocked
+	}
+
+	if !s.comparePassword(user, in.CurrentPassword) {
+		// Wrong guesses count against the same throttle as a failed login, so a
+		// stolen access token cannot be used to brute-force the password.
+		if repoErr := s.repo.RecordFailedLogin(ctx, user.ID, lockoutMaxFailedLogins, lockoutDuration); repoErr != nil {
+			return fmt.Errorf("record failed login: %w", repoErr)
+		}
+		return ErrInvalidCredentials
+	}
+
+	if err := validatePassword(in.NewPassword); err != nil {
+		return err
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.NewPassword), s.bcryptCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+
+	return s.repo.UpdatePassword(ctx, user.ID, string(hash))
+}
+
 // issueRefreshToken creates a session row and returns the raw token for the
 // client. Only the hash is persisted.
 func (s *Service) issueRefreshToken(ctx context.Context, userID int64, userAgent, ipAddress string) (string, time.Time, error) {
@@ -391,8 +470,24 @@ func (s *Service) compareDummy(password string) {
 	_ = bcrypt.CompareHashAndPassword(s.dummyHash, []byte(password))
 }
 
-func normalizeUsername(username string) string {
-	return strings.ToLower(strings.TrimSpace(username))
+// comparePassword reports whether password matches the stored hash. A user
+// created through Google has no password hash: the comparison still burns the
+// same bcrypt work against dummyHash, so response timing cannot reveal that an
+// account is passwordless.
+func (s *Service) comparePassword(user *User, password string) bool {
+	if user.PasswordHash == "" {
+		s.compareDummy(password)
+		return false
+	}
+
+	return bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) == nil
+}
+
+// normalizeIdentifier lower-cases and trims a username or email address.
+// Registration stores both columns lower-case, so the same normalisation makes
+// either form match at login.
+func normalizeIdentifier(identifier string) string {
+	return strings.ToLower(strings.TrimSpace(identifier))
 }
 
 // nullableString converts an optional audit value into the pointer form the model
@@ -419,6 +514,20 @@ func validateUsername(username string) error {
 		}
 	}
 	return nil
+}
+
+// ValidateEmail applies the same address rules as registration to an already
+// normalised (trimmed, lower-case) email. Exported so the password-reset feature
+// does not keep a second copy of the rule.
+func ValidateEmail(email string) error {
+	return validateEmail(email)
+}
+
+// ValidatePassword applies the same length rules as registration and
+// change-password. Exported so a reset cannot accept a password that signup
+// would have refused.
+func ValidatePassword(password string) error {
+	return validatePassword(password)
 }
 
 func validateEmail(email string) error {

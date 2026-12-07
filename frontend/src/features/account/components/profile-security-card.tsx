@@ -1,13 +1,36 @@
-import { BadgeCheck, LogOut, Pencil, Save } from "lucide-react";
-import { useState } from "react";
+import { BadgeCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useAuth } from "@/features/auth/auth-context";
+
+/**
+ * Account timestamps are displayed in UTC+7 (WIB). `Asia/Jakarta` is used
+ * instead of a fixed "+07:00" offset so the name is self-documenting; the zone
+ * has no DST, so it is always UTC+7.
+ */
+const DISPLAY_TIME_ZONE = "Asia/Jakarta";
+
+/** Formats the API's RFC3339 `created_at` as, e.g., "December 1, 2026". */
+function formatJoinedSince(value: string | undefined): string {
+  if (!value) return "—";
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+
+  return date.toLocaleDateString("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: DISPLAY_TIME_ZONE,
+  });
+}
 
 export function ProfileSecurityCard() {
-  const [displayName, setDisplayName] = useState("Alex Thorne");
-  const [email, setEmail] = useState("alex.thorne@archive.audio");
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
+  const { user } = useAuth();
+
+  // The session snapshot is the only source of account data on the client.
+  // Falls back to the email when username is somehow missing.
+  const initials = (user?.username ?? user?.email ?? "?").slice(0, 2).toUpperCase();
 
   return (
     <section className="flex flex-col rounded-lg border border-border bg-background p-6 shadow-sm">
@@ -15,14 +38,11 @@ export function ProfileSecurityCard() {
         Profile &amp; Security
       </h2>
 
-      <form
-        className="mt-6 flex flex-col gap-6"
-        onSubmit={(event) => event.preventDefault()}
-      >
+      <div className="mt-6 flex flex-col gap-6">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
           <div className="flex flex-col items-center gap-3 md:col-span-3 md:items-start">
             <div className="relative flex size-20 items-center justify-center rounded-full border border-border bg-muted text-lg font-semibold tracking-wider text-foreground">
-              AT
+              {initials}
               <span className="absolute right-0 bottom-0 size-4 rounded-full border-2 border-background bg-primary" />
             </div>
             <Button type="button" variant="link" size="sm" className="h-auto p-0">
@@ -35,24 +55,20 @@ export function ProfileSecurityCard() {
               <div className="flex flex-col gap-1.5">
                 <label
                   className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
-                  htmlFor="account-display-name"
+                  htmlFor="account-username"
                 >
-                  Display Name
+                  Username
                 </label>
-                <div className="relative flex items-center">
-                  <input
-                    id="account-display-name"
-                    name="name"
-                    type="text"
-                    value={displayName}
-                    onChange={(event) => setDisplayName(event.target.value)}
-                    className="h-9 w-full rounded-md border border-input bg-background px-3 pr-9 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                  <Pencil
-                    aria-hidden="true"
-                    className="absolute right-3 size-4 text-muted-foreground"
-                  />
-                </div>
+                <input
+                  id="account-username"
+                  name="username"
+                  type="text"
+                  value={user?.username ?? ""}
+                  readOnly
+                  aria-readonly="true"
+                  title="Username cannot be changed"
+                  className="h-9 w-full cursor-not-allowed rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground focus-visible:outline-none"
+                />
               </div>
 
               <div className="flex flex-col gap-1.5">
@@ -67,9 +83,11 @@ export function ProfileSecurityCard() {
                     id="account-email"
                     name="email"
                     type="email"
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                    className="h-9 w-full rounded-md border border-input bg-background px-3 pr-9 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    value={user?.email ?? ""}
+                    readOnly
+                    aria-readonly="true"
+                    title="Email cannot be changed"
+                    className="h-9 w-full cursor-not-allowed rounded-md border border-input bg-muted px-3 pr-9 text-sm text-muted-foreground focus-visible:outline-none"
                   />
                   <BadgeCheck
                     aria-hidden="true"
@@ -79,64 +97,27 @@ export function ProfileSecurityCard() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 border-t border-border pt-4 sm:grid-cols-2">
-              <div className="flex flex-col gap-1.5">
-                <label
-                  className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
-                  htmlFor="account-current-password"
-                >
-                  Current Password
-                </label>
-                <input
-                  id="account-current-password"
-                  name="current-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={currentPassword}
-                  onChange={(event) => setCurrentPassword(event.target.value)}
-                  placeholder="••••••••"
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label
-                  className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
-                  htmlFor="account-new-password"
-                >
-                  New Password
-                </label>
-                <input
-                  id="account-new-password"
-                  name="new-password"
-                  type="password"
-                  autoComplete="new-password"
-                  value={newPassword}
-                  onChange={(event) => setNewPassword(event.target.value)}
-                  placeholder="••••••••"
-                  className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                />
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <label
+                className="text-xs font-medium tracking-wide text-muted-foreground uppercase"
+                htmlFor="account-joined-since"
+              >
+                Joined since
+              </label>
+              <input
+                id="account-joined-since"
+                name="joined-since"
+                type="text"
+                value={formatJoinedSince(user?.created_at)}
+                readOnly
+                aria-readonly="true"
+                title="Join date cannot be changed"
+                className="h-9 w-full cursor-not-allowed rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground focus-visible:outline-none"
+              />
             </div>
           </div>
         </div>
-
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto gap-1.5 p-0 text-muted-foreground hover:text-destructive"
-          >
-            <LogOut aria-hidden="true" className="size-4" />
-            Sign Out of Cosine
-          </Button>
-          <Button type="submit" className="gap-2">
-            <Save aria-hidden="true" className="size-4" />
-            Save Changes
-          </Button>
-        </div>
-      </form>
+      </div>
     </section>
   );
 }
