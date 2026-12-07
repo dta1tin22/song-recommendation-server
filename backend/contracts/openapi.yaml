@@ -12,8 +12,8 @@ info:
     - **JWT** — `POST /api/v1/auth/login` issues an HS256 JWT (with a unique
       `jti`, so every access token is distinct even when two are minted in the
       same second) plus a long-lived refresh token. Send it as
-      `Authorization: Bearer <token>`; currently every `/api/v1/api-keys`
-      operation requires it.
+      `Authorization: Bearer <token>`; every `/api/v1/api-keys` and
+      `/api/v1/tracks` operation requires it.
     - **API key** — an opaque `mk_…` secret created by
       `POST /api/v1/api-keys`, sent as `X-API-Key: mk_…`. This is the credential
       for external plugins. No operation is wired to it yet: the scheme is
@@ -36,6 +36,24 @@ info:
     Keys are also the credential external plugins use to call the API, sent in the
     `X-API-Key` header. Using a key stamps `last_used_at`; a key that is unknown,
     revoked or expired is rejected with the same `401 unauthorized` as a bad JWT.
+
+    ### Catalog
+    Track detail and similar-track lookups are backed by PostgreSQL. There is no
+    upload pipeline yet, so the catalog stays empty until data is imported: on a
+    fresh database every track ID is a `404` and similar-track lookups return
+    an empty page.
+
+    - Response IDs are JSON strings (`"1"`), because a 64-bit integer cannot be
+      represented losslessly in JavaScript. Request IDs (the seed and
+      `exclude_track_ids`) are JSON numbers.
+    - `matchConfidence` is a recommendation-layer score with no database column.
+      Detail lookups return a constant `0.95`; fallback similar-track lookups
+      return `0.85` until the matcher and vector engine exist.
+    - `relatedVariants` is read from `track_recording_variants` in insertion
+      order. `appearedInAlbums` stays `[]` until `releases_summary` is typed and
+      parsed.
+    - `POST /tracks/similar` never returns the seed track: a seed carrying
+      `trackId` is added to the exclusion set by the server.
 
     ### Account lockout
     Five consecutive failed password attempts lock an account for 15 minutes.
@@ -869,9 +887,10 @@ components:
       bearerFormat: JWT
       description: |
         HS256 JWT issued by `POST /api/v1/auth/login`. Required by every
-        `/api/v1/api-keys` operation. The server validates the signature,
-        algorithm, issuer and expiry; it does not yet consult a revocation list
-        or re-check the account's active state on each request.
+        `/api/v1/api-keys` and `/api/v1/tracks` operation. The server validates
+        the signature, algorithm, issuer and
+        expiry; it does not yet consult a revocation list or re-check the
+        account's active state on each request.
 
         This scheme authenticates web users; external plugins use `apiKeyAuth`
         instead, and the two are never accepted on the same operation.
@@ -1231,6 +1250,249 @@ components:
             newest first. Empty accounts get `[]`, never `null`.
           items:
             $ref: '#/components/schemas/APIKey'
+
+    TrackSummary:
+      type: object
+      description: |
+        List representation of a track. `id` is a decimal int64 serialized as a
+        string, because JavaScript cannot represent 64-bit integers losslessly.
+      required:
+        - id
+        - primaryMbid
+        - title
+        - artistDisplay
+        - primaryAlbum
+        - durationMs
+        - matchConfidence
+      properties:
+        id:
+          type: string
+          description: Decimal int64 track ID.
+          example: '1'
+        primaryMbid:
+          type: string
+          nullable: true
+          description: |
+            Canonical MusicBrainz recording MBID. Never null for MusicBrainz
+            imports, but declared nullable for a future non-MusicBrainz source.
+          example: '11111111-1111-4111-8111-111111111111'
+        title:
+          type: string
+          example: Xtal
+        artistDisplay:
+          type: string
+          description: Display string for the credited artists.
+          example: Aphex Twin
+        primaryAlbum:
+          type: string
+          nullable: true
+          example: Selected Ambient Works 85-92
+        durationMs:
+          type: integer
+          format: int64
+          description: Track length in milliseconds.
+          example: 293000
+        matchConfidence:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: |
+            Relevance score between 0 and 1. It is a matcher output with no
+            database column: detail lookups return `0.95` and fallback
+            similar-track lookups return `0.85` until the matcher and vector
+            engine exist.
+          example: 0.95
+
+    TrackDetail:
+      description: |
+        Single-track view: a TrackSummary plus the fields that are too expensive
+        or too noisy for a list. The extra arrays are always present and never
+        null.
+      allOf:
+        - $ref: '#/components/schemas/TrackSummary'
+        - type: object
+          required:
+            - acoustidId
+            - aliasMbids
+            - appearedInAlbums
+            - relatedVariants
+          properties:
+            acoustidId:
+              type: string
+              nullable: true
+              description: AcoustID UUID of the canonical recording, when known.
+              example: 'a1111111-1111-4111-8111-111111111111'
+            aliasMbids:
+              type: array
+              description: Alternative MusicBrainz recording MBIDs for the same song.
+              items:
+                type: string
+              example:
+                - 'aaaa1111-1111-4111-8111-111111111111'
+            appearedInAlbums:
+              type: array
+              description: |
+                Releases the track was published on. Always `[]` until
+                `releases_summary` is typed and parsed.
+              items:
+                $ref: '#/components/schemas/AlbumAppearance'
+            relatedVariants:
+              type: array
+              description: |
+                Alternative recordings (instrumental, live, remix, ...), read
+                from `track_recording_variants` in insertion order.
+              items:
+                $ref: '#/components/schemas/RelatedVariant'
+
+    AlbumAppearance:
+      type: object
+      required:
+        - title
+      properties:
+        title:
+          type: string
+          example: Selected Ambient Works 85-92
+        releaseDate:
+          type: string
+          description: |
+            Omitted when unknown. May be partial ("1997", "1997-05"), which is why
+            it stays a string rather than a date.
+          example: '1992'
+        mbid:
+          type: string
+          description: Release-group MBID, when known.
+          example: '11111111-aaaa-4111-8111-111111111111'
+
+    RelatedVariant:
+      type: object
+      required:
+        - recordingMbid
+        - title
+        - artistDisplay
+        - durationMs
+        - score
+        - variantType
+      properties:
+        recordingMbid:
+          type: string
+          example: 'aaaa1111-1111-4111-8111-111111111111'
+        title:
+          type: string
+          example: Xtal
+        artistDisplay:
+          type: string
+          example: Aphex Twin
+        durationMs:
+          type: integer
+          format: int64
+          nullable: true
+          description: Null when the variant's length is unknown.
+          example: 293000
+        score:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          description: |
+            AcoustID confidence for this recording. The API rounds it to two
+            decimal places at the response boundary.
+          example: 0.97
+        variantType:
+          type: string
+          enum:
+            - primary
+            - duplicate
+            - instrumental
+            - live
+            - remix
+            - other
+          example: primary
+
+    SeedTrack:
+      type: object
+      additionalProperties: false
+      description: |
+        The track to base the similar-track lookup on. No single field is
+        required, but at least one of `trackId`, `title`, `primaryMbid` or
+        `acoustidId` must be present, otherwise the request is rejected with
+        `invalid_input`.
+
+        `trackId` is the only field the fallback currently acts on: it is added to
+        the exclusion set so the seed is never recommended back.
+      properties:
+        trackId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Catalog ID of the seed, when it is already known.
+          example: 1
+        title:
+          type: string
+          example: Xtal
+        artistDisplay:
+          type: string
+          example: Aphex Twin
+        primaryMbid:
+          type: string
+          nullable: true
+          example: '11111111-1111-4111-8111-111111111111'
+        acoustidId:
+          type: string
+          nullable: true
+          example: 'a1111111-1111-4111-8111-111111111111'
+        durationMs:
+          type: integer
+          format: int64
+          nullable: true
+          example: 293000
+
+    SimilarTracksRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        Unknown fields are rejected with `400 invalid_body`. Request IDs are JSON
+        numbers; the same IDs appear as strings in responses.
+      required:
+        - seed
+      properties:
+        seed:
+          $ref: '#/components/schemas/SeedTrack'
+        exclude_track_ids:
+          type: array
+          description: |
+            Track IDs the client already has or wants hidden. Omitted or empty
+            means no extra exclusions. At most 200 entries.
+          default: []
+          maxItems: 200
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+          example:
+            - 2
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 10
+          description: |
+            Maximum number of tracks to return. Omitted or `0` means the default
+            of 10; values above 50 are rejected rather than clamped.
+          example: 2
+
+    SimilarTracksResponse:
+      type: object
+      required:
+        - tracks
+      properties:
+        tracks:
+          type: array
+          description: |
+            Recommended tracks, never null. Empty when every candidate was
+            excluded.
+          items:
+            $ref: '#/components/schemas/TrackSummary'
 
     ErrorResponse:
       type: object
