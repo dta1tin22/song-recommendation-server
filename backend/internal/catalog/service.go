@@ -11,7 +11,7 @@ const (
 	defaultSimilarTracksLimit = 10
 	// maxSimilarTracksLimit bounds a single page so one request cannot ask the
 	// catalog for an unbounded slice.
-	maxSimilarTracksLimit = 50
+	maxSimilarTracksLimit = 100
 	// maxExcludedTracks bounds the exclusion list. The mock does not need it, but
 	// the real query will, and rejecting here keeps the contract stable.
 	maxExcludedTracks = 200
@@ -43,7 +43,7 @@ func (s *Service) GetTrackDetail(ctx context.Context, id int64) (*TrackDetailDTO
 // limit is normalized here and never trusted as sent: 0 means "client omitted
 // it" and becomes the default; anything outside 1..max is rejected rather than
 // clamped, so a client asking for 500 learns it asked for too much instead of
-// silently receiving 50.
+// silently receiving 100.
 func (s *Service) SimilarTracks(ctx context.Context, seed TrackSeedInput, excludeIDs []int64, limit int) ([]TrackSummaryDTO, error) {
 	limit, err := normalizeSimilarTracksLimit(limit)
 	if err != nil {

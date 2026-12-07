@@ -89,7 +89,7 @@ func TestServiceSimilarTracksLimit(t *testing.T) {
 	})
 
 	t.Run("passes valid bounds through", func(t *testing.T) {
-		for _, limit := range []int{1, 50} {
+		for _, limit := range []int{1, 100} {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
@@ -103,7 +103,7 @@ func TestServiceSimilarTracksLimit(t *testing.T) {
 	})
 
 	t.Run("rejects out-of-range values", func(t *testing.T) {
-		for _, limit := range []int{-1, 51, 500} {
+		for _, limit := range []int{-1, 101, 500} {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
@@ -111,7 +111,7 @@ func TestServiceSimilarTracksLimit(t *testing.T) {
 			if !errors.Is(err, catalog.ErrInvalidInput) {
 				t.Errorf("limit %d: error = %v, want ErrInvalidInput", limit, err)
 			}
-			if !strings.Contains(err.Error(), "limit must be between 1 and 50") {
+			if !strings.Contains(err.Error(), "limit must be between 1 and 100") {
 				t.Errorf("limit %d: message = %q, want the limit explanation", limit, err.Error())
 			}
 			if repo.similarCalls != 0 {

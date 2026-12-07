@@ -65,6 +65,14 @@ const similarTracksQuery = `
 	LIMIT $4
 `
 
+// setSearchBreadthQuery widens the HNSW candidate list for one transaction.
+//
+// An HNSW scan returns at most hnsw.ef_search rows (pgvector's default is 40),
+// and WHERE filters apply after the scan, so the value must exceed the largest
+// page (maxSimilarTracksLimit) with room for the excluded seed. SET LOCAL ends
+// with the transaction, so pooled connections keep the default.
+const setSearchBreadthQuery = `SET LOCAL hnsw.ef_search = 200`
+
 // PostgresRepository is the pgx-backed Repository. It is read-only: catalog
 // writes belong to the (not yet built) upload/indexing pipeline.
 type PostgresRepository struct {
@@ -200,7 +208,19 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 
 	excluded := buildExcludedIDs(seed, excludeIDs)
 
-	rows, err := r.pool.Query(ctx, similarTracksQuery, excluded, embedding, modelVersion, limit)
+	// The transaction only scopes the SET LOCAL; nothing is written, so it is
+	// always rolled back.
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get similar tracks: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, setSearchBreadthQuery); err != nil {
+		return nil, fmt.Errorf("get similar tracks: set search breadth: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, similarTracksQuery, excluded, embedding, modelVersion, limit)
 	if err != nil {
 		return nil, fmt.Errorf("get similar tracks: %w", err)
 	}
