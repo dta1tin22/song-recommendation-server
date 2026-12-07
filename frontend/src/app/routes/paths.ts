@@ -2,7 +2,9 @@ export const PATHS = {
   home: "/",
   login: "/login",
   signup: "/signup",
+  // Old address of the search results; redirects to home.
   search: "/search",
+  genres: "/genres",
   track: "/track/:id",
   // Redirects to a random track.
   random: "/random",

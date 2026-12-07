@@ -4,18 +4,27 @@ import { generatePath, useNavigate } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
-import {
-  SuggestionList,
-  useDebouncedValue,
-  useSuggestions,
-  type TrackSuggestion,
-} from "@/features/search";
+
+import { useDebouncedValue } from "../hooks/use-debounced-value";
+import { useSuggestions } from "../hooks/use-suggestions";
+import { genreLabel } from "../lib/genre";
+import type { TrackSuggestion } from "../types/search.types";
+import { SuggestionList } from "./suggestion-list";
 
 const DEBOUNCE_MS = 200;
 const MIN_QUERY_LENGTH = 2;
 
-export function MainSearch() {
-  const [query, setQuery] = useState("");
+interface SearchBoxProps {
+  /** Text the box starts with; remount (change `key`) to reset it. */
+  initialQuery: string;
+  /** Active genre filter, "" for none. Suggestions stay inside it. */
+  genre: string;
+  /** Show every result for the trimmed text. */
+  onSearch: (query: string) => void;
+}
+
+export function SearchBox({ initialQuery, genre, onSearch }: SearchBoxProps) {
+  const [query, setQuery] = useState(initialQuery);
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -24,24 +33,31 @@ export function MainSearch() {
   const listId = `${baseId}-list`;
   const optionId = (index: number) => `${baseId}-option-${index}`;
 
-  // `query` drives the input; `debounced` only drives the lookup.
+  // `query` drives the input; `debounced` only drives the lookup, and only
+  // while the list may be shown.
   const debounced = useDebouncedValue(query, DEBOUNCE_MS);
-  const { items, loading, settled, failed } = useSuggestions(debounced);
+  const { items, loading, settled, failed } = useSuggestions(open ? debounced : "", genre);
 
   const showList =
     open && query.trim().length >= MIN_QUERY_LENGTH && (items.length > 0 || loading || settled);
+  // The list ends with a "see all results" row when it has any suggestion.
+  const optionCount = items.length > 0 ? items.length + 1 : 0;
   // Suggestions can shrink under a highlighted row; never point past the end.
-  const active = activeIndex < items.length ? activeIndex : -1;
+  const active = activeIndex < optionCount ? activeIndex : -1;
+
+  const close = () => {
+    setOpen(false);
+    setActiveIndex(-1);
+  };
 
   const pick = (track: TrackSuggestion) => {
     navigate(generatePath(PATHS.track, { id: track.id }));
   };
 
-  // Enter or the button without a highlighted row opens the full result list.
-  const submit = () => {
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    navigate(`${PATHS.search}?${new URLSearchParams({ q: trimmed })}`);
+  const search = () => {
+    close();
+    inputRef.current?.blur();
+    onSearch(query.trim());
   };
 
   useEffect(() => {
@@ -61,36 +77,36 @@ export function MainSearch() {
     switch (event.key) {
       case "ArrowDown":
       case "ArrowUp": {
-        if (items.length === 0) return;
+        if (optionCount === 0) return;
         event.preventDefault();
         setOpen(true);
         const down = event.key === "ArrowDown";
-        const n = items.length;
+        const n = optionCount;
         // From "nothing selected": Down goes to the first row, Up to the last.
         setActiveIndex(active === -1 ? (down ? 0 : n - 1) : (active + (down ? 1 : -1) + n) % n);
         return;
       }
       case "Enter":
-        if (showList && active >= 0) {
+        // Without a highlighted track, the form submits and shows all results.
+        if (showList && active >= 0 && active < items.length) {
           event.preventDefault();
           pick(items[active]);
         }
         return;
       case "Escape":
-        setOpen(false);
-        setActiveIndex(-1);
+        close();
         return;
     }
   };
 
   return (
-    <div className="w-full">
-      <div className="relative">
+    <div className="relative w-full">
       <form
+        role="search"
         className="flex h-[52px] w-full items-center gap-2 rounded-xl border border-border bg-background px-4 shadow-sm transition-all focus-within:ring-2 focus-within:ring-ring"
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          search();
         }}
       >
         <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
@@ -105,7 +121,9 @@ export function MainSearch() {
           aria-activedescendant={showList && active >= 0 ? optionId(active) : undefined}
           autoComplete="off"
           className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
-          placeholder="Search track or artist..."
+          placeholder={
+            genre ? `Search within ${genreLabel(genre)}...` : "Search track or artist..."
+          }
           spellCheck={false}
           maxLength={100}
           type="text"
@@ -140,6 +158,7 @@ export function MainSearch() {
           settled={settled}
           failed={failed}
           onPick={pick}
+          onSearchAll={search}
           optionId={optionId}
         />
       )}
@@ -147,8 +166,6 @@ export function MainSearch() {
       <p className="sr-only" role="status" aria-live="polite">
         {showList && settled && !failed ? `${items.length} suggestions available` : ""}
       </p>
-      </div>
-
     </div>
   );
 }

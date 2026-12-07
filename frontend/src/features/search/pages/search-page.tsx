@@ -1,60 +1,92 @@
-import { Search } from "lucide-react";
+import { X } from "lucide-react";
 import { Link, useSearchParams } from "react-router";
 
+import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
 import { MAX_RESULTS_PAGE, RESULTS_PER_PAGE } from "../api/results";
+import { SearchBox } from "../components/search-box";
 import { SearchResultList } from "../components/search-result-list";
 import { useSearchResults } from "../hooks/use-search-results";
+import { genreLabel } from "../lib/genre";
 
 export function SearchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q")?.trim() ?? "";
+  const genre = searchParams.get("genre") ?? "";
   const requested = Number(searchParams.get("page") ?? 1);
   const page = Number.isInteger(requested)
     ? Math.min(Math.max(requested, 1), MAX_RESULTS_PAGE)
     : 1;
-  const { data, loading, failed } = useSearchResults(query, page);
+  const { data, loading, failed } = useSearchResults(query, genre, page);
 
+  // Only the filters in use, so URLs stay short.
+  const filters = (q: string) => ({ ...(q && { q }), ...(genre && { genre }) });
   const pageLink = (target: number) =>
-    `?${new URLSearchParams({ q: query, page: String(target) })}`;
+    `?${new URLSearchParams({ ...filters(query), page: String(target) })}`;
+  // Nothing searched yet: the box sits in the middle of the page.
+  const idle = !query && !genre;
 
   return (
-    <div className="mx-auto w-full max-w-[800px] p-6">
-      <form
-        // Remount on navigation so back and forward restore the typed text.
-        key={query}
-        role="search"
-        className="mb-6 flex h-[52px] items-center gap-2 rounded-xl border border-border bg-background px-4 shadow-sm focus-within:ring-2 focus-within:ring-ring"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const value = String(new FormData(event.currentTarget).get("q") ?? "").trim();
-          setSearchParams(value ? { q: value } : {});
-        }}
-      >
-        <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
-        <input
-          name="q"
-          type="text"
-          aria-label="Search track or artist"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={100}
-          defaultValue={query}
-          placeholder="Search track or artist..."
-          className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+    <div
+      className={cn(
+        "mx-auto w-full max-w-[800px] p-6",
+        idle && "flex min-h-[calc(100vh-14rem)] flex-col justify-center py-8",
+      )}
+    >
+      {idle && (
+        <>
+          <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-foreground">
+            Archival Similarity Engine
+          </h1>
+          <p className="mx-auto mb-8 max-w-[460px] text-center text-sm text-muted-foreground">
+            Search a track or artist to find acoustically similar tracks.
+          </p>
+        </>
+      )}
+
+      <div className={cn(!idle && "mb-6")}>
+        <SearchBox
+          // Remount on navigation so back and forward restore the typed text.
+          key={JSON.stringify([query, genre])}
+          initialQuery={query}
+          genre={genre}
+          onSearch={(value) => {
+            if (value !== query) setSearchParams(filters(value));
+          }}
         />
-        <Button type="submit" className="h-[38px] shrink-0">
-          Search
-        </Button>
-      </form>
+      </div>
+
+      {genre && (
+        <div className="mb-4 flex items-center gap-3 text-sm">
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-primary/20 bg-primary/10 py-1 pr-1 pl-2.5 text-primary">
+            Genre: {genreLabel(genre)}
+            <Link
+              to={query ? `?${new URLSearchParams({ q: query })}` : PATHS.home}
+              aria-label="Remove genre filter"
+              className="rounded p-0.5 hover:bg-primary/20"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </Link>
+          </span>
+          <Link to={PATHS.genres} className="text-muted-foreground hover:text-foreground">
+            All genres
+          </Link>
+        </div>
+      )}
 
       <div role="status" className="text-sm text-muted-foreground">
-        {!query && <p>Type a track or artist name to search.</p>}
         {loading && <p>Searching…</p>}
         {failed && <p className="text-destructive">Search is unavailable. Try again later.</p>}
         {data && data.tracks.length === 0 && (
-          <p>{page > 1 ? "No more results." : `No tracks match “${query}”.`}</p>
+          <p>
+            {page > 1
+              ? "No more results."
+              : query
+                ? `No tracks match “${query}”.`
+                : "No tracks in this genre."}
+          </p>
         )}
       </div>
 

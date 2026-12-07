@@ -11,6 +11,8 @@ interface SuggestionListProps {
   settled: boolean;
   failed: boolean;
   onPick: (track: TrackSuggestion) => void;
+  /** The last row: show every result instead of one track. */
+  onSearchAll: () => void;
   /** Builds the DOM id of option `index`; shared with the input's aria-activedescendant. */
   optionId: (index: number) => string;
 }
@@ -39,6 +41,7 @@ export function SuggestionList({
   settled,
   failed,
   onPick,
+  onSearchAll,
   optionId,
 }: SuggestionListProps) {
   const showEmpty = settled && !failed && items.length === 0;
@@ -65,6 +68,23 @@ export function SuggestionList({
             <Highlight text={`${item.title} - ${item.artistDisplay}`} query={query} />
           </li>
         ))}
+        {items.length > 0 && (
+          <li
+            id={optionId(items.length)}
+            role="option"
+            aria-selected={activeIndex === items.length}
+            className={cn(
+              "cursor-pointer truncate border-t border-border px-4 py-2 text-sm text-primary",
+              activeIndex === items.length && "bg-muted",
+            )}
+            onMouseDown={(event) => {
+              event.preventDefault();
+              onSearchAll();
+            }}
+          >
+            See all results for “{query.trim()}” (Enter)
+          </li>
+        )}
       </ul>
 
       {loading && items.length === 0 && (

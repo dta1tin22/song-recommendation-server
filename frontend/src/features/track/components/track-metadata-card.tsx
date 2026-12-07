@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { Link } from "react-router";
+
+import { genreSearchPath } from "@/features/search";
 
 import { findPrimaryRelease } from "../lib/primary-release";
 import { getStreamingLinks } from "../lib/streaming-platforms";
@@ -108,12 +111,13 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
                 key={`${genre.rank}-${genre.genre}`}
                 className="flex min-w-0 items-center justify-between gap-4 py-2"
               >
-                <span
-                  className="min-w-0 flex-1 break-words text-foreground [overflow-wrap:anywhere]"
-                  title={genre.genre}
+                <Link
+                  className="min-w-0 flex-1 break-words text-foreground [overflow-wrap:anywhere] hover:text-primary hover:underline"
+                  title={`Show ${genre.genre} tracks`}
+                  to={genreSearchPath(genre.genre)}
                 >
                   {genre.genre}
-                </span>
+                </Link>
                 <span className="shrink-0 font-mono font-medium tabular-nums text-primary">
                   {formatScore(genre.score)}
                 </span>

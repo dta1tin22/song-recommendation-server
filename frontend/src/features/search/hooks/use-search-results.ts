@@ -10,16 +10,17 @@ interface Answer {
   data: SearchResultsPage | null;
 }
 
-export function useSearchResults(query: string, page: number) {
+export function useSearchResults(query: string, genre: string, page: number) {
   const [answer, setAnswer] = useState<Answer>({ key: "", data: null });
-  const key = `${page}:${query}`;
+  const key = JSON.stringify([query, genre, page]);
+  const enabled = Boolean(query || genre);
 
   useEffect(() => {
-    if (!query) return;
+    if (!enabled) return;
 
     const controller = new AbortController();
 
-    fetchResults(query, page, controller.signal)
+    fetchResults(query, genre, page, controller.signal)
       .then((data) => setAnswer({ key, data }))
       .catch((error: unknown) => {
         if (error instanceof DOMException && error.name === "AbortError") return;
@@ -27,12 +28,12 @@ export function useSearchResults(query: string, page: number) {
       });
 
     return () => controller.abort();
-  }, [key, page, query]);
+  }, [enabled, genre, key, page, query]);
 
   const settled = answer.key === key;
   return {
     data: settled ? answer.data : null,
-    loading: Boolean(query) && !settled,
+    loading: enabled && !settled,
     failed: settled && answer.data === null,
   };
 }

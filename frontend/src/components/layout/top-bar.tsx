@@ -1,6 +1,6 @@
-import { KeyRound, LogOut, UserRound } from "lucide-react";
+import { Code, History, KeyRound, LogOut, UserRound } from "lucide-react";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { DropdownMenu } from "radix-ui";
 
 import { PATHS } from "@/app/routes/paths";
@@ -16,21 +16,20 @@ const SIGN_OUT_ITEM_CLASS =
   "flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm text-destructive outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50 data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive";
 
 const NAV_ITEMS = [
-  { id: "search", label: "Search", to: PATHS.search },
+  { id: "genres", label: "Genres", to: PATHS.genres },
   { id: "random", label: "Random", to: PATHS.random },
-  { id: "history", label: "History", to: "#" },
-  { id: "api", label: "API", to: "#" },
 ] as const;
 
-type ActiveItem = (typeof NAV_ITEMS)[number]["id"];
+// Secondary destinations, kept in the account menu. Neither has a page yet.
+const ACCOUNT_LINKS = [
+  { id: "history", label: "History", to: "#", Icon: History },
+  { id: "api", label: "API", to: "#", Icon: Code },
+] as const;
 
-export interface TopBarProps {
-  active?: ActiveItem;
-}
-
-export function TopBar({ active = "search" }: TopBarProps) {
+export function TopBar() {
   const { status, user, signOut } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [isPasswordDialogOpen, setIsPasswordDialogOpen] = useState(false);
 
   function handleSignOut() {
@@ -57,7 +56,7 @@ export function TopBar({ active = "search" }: TopBarProps) {
         <div className="flex items-center gap-4">
           <nav aria-label="Main" className="flex items-center gap-2 sm:gap-4">
             {NAV_ITEMS.map((item) => {
-              const isActive = item.id === active;
+              const isActive = item.to === pathname;
 
               return (
                 <Button
@@ -128,6 +127,19 @@ export function TopBar({ active = "search" }: TopBarProps) {
                       />
                       Change Password
                     </DropdownMenu.Item>
+
+                    <DropdownMenu.Separator className="my-1 h-px bg-border" />
+
+                    {ACCOUNT_LINKS.map(({ id, label, to, Icon }) => (
+                      <DropdownMenu.Item
+                        key={id}
+                        className={MENU_ITEM_CLASS}
+                        onSelect={() => navigate(to)}
+                      >
+                        <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
+                        {label}
+                      </DropdownMenu.Item>
+                    ))}
 
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />
 
