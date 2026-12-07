@@ -115,6 +115,17 @@ func buildSearchQuery(query string, limit, offset int) (string, []any) {
 	LIMIT $3 OFFSET $4`, args
 }
 
+// randomTrackQuery sorts the whole table, which costs a few milliseconds at the
+// current catalog size (about 12,500 tracks). Revisit if it grows by orders of
+// magnitude.
+const randomTrackQuery = `
+	SELECT t.id
+	FROM tracks t
+	WHERE EXISTS (SELECT 1 FROM track_embeddings e WHERE e.track_id = t.id)
+	ORDER BY random()
+	LIMIT 1
+`
+
 // PostgresRepository is the pgx-backed Repository. It is read-only: catalog
 // writes belong to the (not yet built) upload/indexing pipeline.
 type PostgresRepository struct {
@@ -295,6 +306,20 @@ func (r *PostgresRepository) GetSimilarTracks(ctx context.Context, seed TrackSee
 	}
 
 	return tracks, nil
+}
+
+// RandomTrackID picks one track uniformly among those with an embedding.
+func (r *PostgresRepository) RandomTrackID(ctx context.Context) (int64, error) {
+	var id int64
+	if err := r.pool.QueryRow(ctx, randomTrackQuery).Scan(&id); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return 0, ErrTrackNotFound
+		}
+
+		return 0, fmt.Errorf("random track: %w", err)
+	}
+
+	return id, nil
 }
 
 // SearchTracks returns one page of matches for a normalized query.

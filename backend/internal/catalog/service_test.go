@@ -38,6 +38,10 @@ func (f *fakeRepository) SearchTracks(_ context.Context, query string, limit, of
 	return f.searchResult, nil
 }
 
+func (f *fakeRepository) RandomTrackID(_ context.Context) (int64, error) {
+	return 0, catalog.ErrTrackNotFound
+}
+
 func (f *fakeRepository) GetTrackDetail(_ context.Context, _ int64) (*catalog.TrackDetailDTO, error) {
 	f.detailCalls++
 	return f.detail, f.detailErr

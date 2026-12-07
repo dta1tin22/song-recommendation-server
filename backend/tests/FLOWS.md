@@ -761,6 +761,10 @@ approximate. A long `exclude_track_ids` list can leave the page shorter than
 `{"tracks":[…],"hasMore":bool}`, `limit` 1..50 (default 20), `offset` 0..1000,
 otherwise `400 invalid_input`. It shares the 300-per-minute limit.
 
+`GET /api/v1/tracks/random` answers `{"id":"…"}` for a track that has an
+embedding (`404 not_found` if there is none), with `Cache-Control: no-store`
+and the same rate limit.
+
 ---
 
 ## 5. Error reference

@@ -91,6 +91,11 @@ func (s *Service) SimilarTracks(ctx context.Context, seed TrackSeedInput, exclud
 	return tracks, nil
 }
 
+// RandomTrackID returns a track to start exploring from.
+func (s *Service) RandomTrackID(ctx context.Context) (int64, error) {
+	return s.tracks.RandomTrackID(ctx)
+}
+
 // SuggestTracks returns typeahead matches for query.
 func (s *Service) SuggestTracks(ctx context.Context, query string, limit int) ([]TrackSuggestionDTO, error) {
 	switch {

@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"encoding/json"
+	"math/rand/v2"
 	"strings"
 )
 
@@ -122,6 +123,11 @@ func (r *MockRepository) GetSimilarTracks(_ context.Context, seed TrackSeedInput
 	}
 
 	return tracks, nil
+}
+
+// RandomTrackID picks one of the mock tracks.
+func (r *MockRepository) RandomTrackID(_ context.Context) (int64, error) {
+	return mockTracks[rand.IntN(len(mockTracks))].ID, nil
 }
 
 // SearchTracks matches every word of query against the mock titles and artists,

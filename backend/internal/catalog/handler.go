@@ -22,7 +22,7 @@ const (
 	similarPerIP       = 120
 	similarLimitWindow = time.Minute
 
-	// Suggestions and result pages share one budget. The search box calls as the
+	// Suggestions, result pages and random picks share one budget. The search box calls as the
 	// user types, so it is larger.
 	suggestPerIP       = 300
 	suggestLimitWindow = time.Minute
@@ -47,10 +47,11 @@ func NewHandler(svc *Service) *Handler {
 
 // Routes registers the catalog paths relative to their mount point. Track
 // metadata lives in the track package; this handler owns the similar-track
-// lookup and track search.
+// lookup, track search and the random pick.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/tracks/similar", h.SimilarTracks)
 	r.Get("/search", h.SearchTracks)
+	r.Get("/tracks/random", h.RandomTrack)
 	r.Get("/search/suggest", h.SuggestTracks)
 }
 
@@ -194,6 +195,27 @@ func intParam(w http.ResponseWriter, r *http.Request, name string, min int) (int
 	}
 
 	return value, true
+}
+
+type randomTrackResponse struct {
+	ID int64 `json:"id,string"`
+}
+
+// RandomTrack handles GET /api/v1/tracks/random.
+func (h *Handler) RandomTrack(w http.ResponseWriter, r *http.Request) {
+	if !h.allowSearch(w, r) {
+		return
+	}
+
+	id, err := h.svc.RandomTrackID(r.Context())
+	if err != nil {
+		writeCatalogError(w, err)
+		return
+	}
+
+	// A cached answer would make every visit land on the same track.
+	w.Header().Set("Cache-Control", "no-store")
+	httpx.WriteJSON(w, http.StatusOK, randomTrackResponse{ID: id})
 }
 
 // writeCatalogError maps catalog domain errors onto HTTP status codes. Only

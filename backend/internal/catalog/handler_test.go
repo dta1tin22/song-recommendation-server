@@ -147,3 +147,15 @@ func TestSearchTracks(t *testing.T) {
 		}
 	}
 }
+
+func TestRandomTrack(t *testing.T) {
+	rec := httptest.NewRecorder()
+	newCatalogRouter().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/tracks/random", nil))
+
+	if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Body.String(), `{"id":"`) {
+		t.Fatalf("GET /tracks/random = %d %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q, want no-store", got)
+	}
+}

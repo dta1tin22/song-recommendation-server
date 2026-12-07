@@ -1433,6 +1433,48 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/tracks/random:
+    get:
+      tags:
+        - Catalog
+      summary: Pick a random track
+      description: |
+        Public. Returns the id of one track that has an embedding, chosen
+        uniformly. Sent with `Cache-Control: no-store`. Shares the search rate
+        limit.
+      security: []
+      responses:
+        '200':
+          description: The chosen track.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                properties:
+                  id:
+                    type: string
+                    example: '42'
+        '404':
+          description: "The catalog has no track with an embedding (`not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "Search rate limit exceeded (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/tracks/{id}:
     get:
       tags:
