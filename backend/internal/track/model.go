@@ -8,17 +8,15 @@ import "encoding/json"
 
 // TrackRow is the tracks row for one id.
 type TrackRow struct {
-	ID              int64
-	MBID            string
-	AcoustID        *string
-	AcoustIDScore   *float32
-	Title           string
-	ArtistDisplay   string
-	PrimaryAlbum    *string
-	DurationMS      int32
-	ReleaseYear     *int16
-	ReleasesSummary json.RawMessage
-	Relations       json.RawMessage
+	ID            int64
+	MBID          string
+	AcoustID      *string
+	Title         string
+	ArtistDisplay string
+	PrimaryAlbum  *string
+	DurationMS    int32
+	ReleaseYear   *int16
+	Relations     json.RawMessage
 }
 
 // ArtistRow is one ordered artist credit.
@@ -38,9 +36,18 @@ type GenreRow struct {
 	Score float32
 }
 
+// ReleaseRow is one release matched to the track. Only the columns exposed by
+// the contract are read; the cached cover-art payload stays in the database.
+type ReleaseRow struct {
+	Title  string
+	Artist *string
+	MBID   string
+}
+
 // TrackMetadataRow bundles the focused query results for one track.
 type TrackMetadataRow struct {
-	Track   TrackRow
-	Artists []ArtistRow
-	Genres  []GenreRow
+	Track    TrackRow
+	Artists  []ArtistRow
+	Genres   []GenreRow
+	Releases []ReleaseRow
 }

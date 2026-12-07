@@ -15,13 +15,11 @@ type TrackMetadataResponse struct {
 	ID            int64          `json:"id"`
 	MBID          string         `json:"mbid"`
 	AcoustID      *string        `json:"acoustid_id"`
-	AcoustIDScore *float32       `json:"acoustid_score"`
 	Title         string         `json:"title"`
 	ArtistDisplay string         `json:"artist_display"`
 	PrimaryAlbum  *string        `json:"primary_album"`
 	DurationMS    int64          `json:"duration_ms"`
 	ReleaseYear   *int16         `json:"release_year"`
-	CoverURL      *string        `json:"cover_url"`
 	Artists       []ArtistCredit `json:"artists"`
 	Genres        []GenreTag     `json:"genres"`
 	Releases      []ReleaseItem  `json:"releases"`
@@ -45,15 +43,12 @@ type GenreTag struct {
 	Score float32 `json:"score"`
 }
 
-// ReleaseItem is one release as stored in a release-summary JSONB array.
-// Upstream entries may carry only title and date, or the richer release fields.
+// ReleaseItem is one release matched to the track. Only the scalar metadata is
+// exposed: the Cover Art Archive payload and URLs stay server-side.
 type ReleaseItem struct {
-	Title            string  `json:"title"`
-	Date             *string `json:"date"`
-	MBID             *string `json:"mbid"`
-	Status           *string `json:"status"`
-	Country          *string `json:"country"`
-	ReleaseGroupMBID *string `json:"release_group_mbid"`
+	Title  string  `json:"title"`
+	Artist *string `json:"artist"`
+	MBID   string  `json:"mbid"`
 }
 
 // ExternalLink is one streamable or purchasable URL from the track's relations.

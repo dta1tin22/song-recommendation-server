@@ -10,14 +10,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// The three statements below are sent as one pgx batch. They are intentionally
-// separate: joining tracks, artists and genres in one result set would multiply
-// the releases_summary and relations JSONB blobs once per related row.
+// The four statements below are sent as one pgx batch. They are intentionally
+// separate: joining tracks, artists, genres and releases in one result set would
+// multiply the relations JSONB blob and the release rows once per related row.
 const (
 	trackMetadataQuery = `
-		SELECT id, primary_mbid, acoustid_id, acoustid_score, title,
+		SELECT id, primary_mbid, acoustid_id, title,
 		       artist_display, primary_album, duration_ms, release_year,
-		       releases_summary, relations
+		       relations
 		FROM tracks
 		WHERE id = $1
 	`
@@ -38,6 +38,13 @@ const (
 		      SELECT MAX(model_version) FROM track_genres WHERE track_id = $1
 		  )
 		ORDER BY rank ASC, genre ASC
+	`
+
+	trackReleasesQuery = `
+		SELECT release_title, release_artist, release_mbid
+		FROM track_release_cover_art
+		WHERE track_id = $1
+		ORDER BY title_norm ASC, release_mbid ASC
 	`
 )
 
@@ -65,6 +72,7 @@ func (r *PostgresRepository) GetTrackMetadata(ctx context.Context, id int64) (*T
 	batch.Queue(trackMetadataQuery, id)
 	batch.Queue(trackArtistsQuery, id)
 	batch.Queue(trackGenresQuery, id)
+	batch.Queue(trackReleasesQuery, id)
 
 	results := r.pool.SendBatch(ctx, batch)
 	defer results.Close()
@@ -87,17 +95,22 @@ func (r *PostgresRepository) GetTrackMetadata(ctx context.Context, id int64) (*T
 		return nil, fmt.Errorf("get track metadata: scan genres: %w", err)
 	}
 
+	releases, err := scanReleases(results)
+	if err != nil {
+		return nil, fmt.Errorf("get track metadata: scan releases: %w", err)
+	}
+
 	return &TrackMetadataRow{
-		Track:   track,
-		Artists: artists,
-		Genres:  genres,
+		Track:    track,
+		Artists:  artists,
+		Genres:   genres,
+		Releases: releases,
 	}, nil
 }
 
 func scanTrackRow(row pgx.Row) (TrackRow, error) {
 	var (
 		track     TrackRow
-		releases  []byte
 		relations []byte
 	)
 
@@ -105,20 +118,17 @@ func scanTrackRow(row pgx.Row) (TrackRow, error) {
 		&track.ID,
 		&track.MBID,
 		&track.AcoustID,
-		&track.AcoustIDScore,
 		&track.Title,
 		&track.ArtistDisplay,
 		&track.PrimaryAlbum,
 		&track.DurationMS,
 		&track.ReleaseYear,
-		&releases,
 		&relations,
 	)
 	if err != nil {
 		return TrackRow{}, err
 	}
 
-	track.ReleasesSummary = json.RawMessage(releases)
 	track.Relations = json.RawMessage(relations)
 
 	return track, nil
@@ -181,4 +191,30 @@ func scanGenres(results pgx.BatchResults) ([]GenreRow, error) {
 	rows.Close()
 
 	return genres, nil
+}
+
+func scanReleases(results pgx.BatchResults) ([]ReleaseRow, error) {
+	rows, err := results.Query()
+	if err != nil {
+		return nil, err
+	}
+
+	releases := make([]ReleaseRow, 0)
+	for rows.Next() {
+		var release ReleaseRow
+		if err := rows.Scan(&release.Title, &release.Artist, &release.MBID); err != nil {
+			rows.Close()
+			return nil, err
+		}
+
+		releases = append(releases, release)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+
+	rows.Close()
+
+	return releases, nil
 }

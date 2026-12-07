@@ -31,13 +31,12 @@ func getTrack(t *testing.T, repo Repository, path string) *httptest.ResponseReco
 func emptyMetadataRow() *TrackMetadataRow {
 	return &TrackMetadataRow{
 		Track: TrackRow{
-			ID:              1,
-			MBID:            releaseUUID,
-			Title:           "Track",
-			ArtistDisplay:   "Artist",
-			DurationMS:      152000,
-			ReleasesSummary: json.RawMessage(`[]`),
-			Relations:       json.RawMessage(`[]`),
+			ID:            1,
+			MBID:          releaseUUID,
+			Title:         "Track",
+			ArtistDisplay: "Artist",
+			DurationMS:    152000,
+			Relations:     json.RawMessage(`[]`),
 		},
 	}
 }
@@ -60,14 +59,15 @@ func TestGetTrackReturnsMetadataWithoutCredentials(t *testing.T) {
 		`"genres":[]`,
 		`"releases":[]`,
 		`"external_links":[]`,
-		`"cover_url":null`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body = %s, want %s", body, want)
 		}
 	}
-	if strings.Contains(body, `"variants"`) {
-		t.Errorf("body = %s, want the variants field removed", body)
+	for _, forbidden := range []string{`"variants"`, `"cover_url"`} {
+		if strings.Contains(body, forbidden) {
+			t.Errorf("body = %s, want %s removed", body, forbidden)
+		}
 	}
 }
 
@@ -122,8 +122,12 @@ func TestGetTrackRepositoryFailureReturnsInternalError(t *testing.T) {
 
 func TestGetTrackDoesNotLeakInternalFieldsOrZeroMBIDs(t *testing.T) {
 	row := emptyMetadataRow()
-	row.Track.ReleasesSummary = json.RawMessage(`[{"title":"Album","release_group_mbid":"` + zeroUUID + `"}]`)
 	row.Artists = []ArtistRow{{ID: 1, MBID: strPtr(zeroUUID), Name: "Artist"}}
+	row.Releases = []ReleaseRow{{
+		Title:  "Album",
+		Artist: strPtr("Release Artist"),
+		MBID:   releaseGroupUUID,
+	}}
 
 	rec := getTrack(t, &fakeRepository{row: row}, "/tracks/1")
 	if rec.Code != http.StatusOK {
@@ -140,6 +144,14 @@ func TestGetTrackDoesNotLeakInternalFieldsOrZeroMBIDs(t *testing.T) {
 		"created_at",
 		"updated_at",
 		"release_mbid",
+		"release_title",
+		"release_artist",
+		"title_norm",
+		"caa_release_url",
+		"image_url",
+		`"images"`,
+		"verified_at",
+		"cover_url",
 		zeroUUID,
 	} {
 		if strings.Contains(body, forbidden) {
@@ -149,5 +161,8 @@ func TestGetTrackDoesNotLeakInternalFieldsOrZeroMBIDs(t *testing.T) {
 
 	if !strings.Contains(body, `"mbid":"`+releaseUUID+`"`) {
 		t.Errorf("body = %s, want the contract mbid field", body)
+	}
+	if !strings.Contains(body, `"releases":[{"title":"Album","artist":"Release Artist","mbid":"`+releaseGroupUUID+`"}]`) {
+		t.Errorf("body = %s, want the release metadata", body)
 	}
 }

@@ -44,7 +44,9 @@ info:
     return `404` and similar-track lookups return an empty page.
 
     - `GET /api/v1/tracks/{id}` is public. Its IDs are JSON numbers and its field
-      names are snake_case. `cover_url` is resolved from stored release MBIDs.
+      names are snake_case. `releases` comes from `track_release_cover_art` and
+      exposes only release title, artist and MBID; cached cover-art data is not
+      returned.
     - `POST /api/v1/tracks/similar` requires a JWT. Its response IDs are JSON
       strings (`"1"`), because a 64-bit integer cannot be represented losslessly
       in JavaScript. Request IDs (the seed and `exclude_track_ids`) are JSON
@@ -744,8 +746,8 @@ paths:
       description: |
         Public endpoint; no credentials required.
 
-        Arrays are always `[]`, never `null`. `cover_url` is `null` when no
-        usable release or release-group MBID is stored.
+        Arrays are always `[]`, never `null`. `releases` contains only title,
+        artist and MBID; cover-art URLs and image payloads are not exposed.
       security: []
       parameters:
         - name: id
@@ -778,13 +780,11 @@ paths:
                     id: 1
                     mbid: 8f4c1d2e-7a6b-4c3d-9e0f-1a2b3c4d5e6f
                     acoustid_id: null
-                    acoustid_score: null
                     title: You're In My Way!
                     artist_display: Nstryder
                     primary_album: 'Project: Phantasia II -Blinding Dawn-'
                     duration_ms: 152000
                     release_year: 2025
-                    cover_url: null
                     artists:
                       - id: 1
                         mbid: 1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d
@@ -798,11 +798,8 @@ paths:
                         score: 0.22916059
                     releases:
                       - title: 'Project: Phantasia II -Blinding Dawn-'
-                        date: '2025-09-13'
-                        mbid: null
-                        status: null
-                        country: null
-                        release_group_mbid: null
+                        artist: Nstryder
+                        mbid: 8f4c1d2e-7a6b-4c3d-9e0f-1a2b3c4d5e6f
                     external_links:
                       - type: free streaming
                         url: 'https://open.spotify.com/track/7kgTu64wW8N6s4GTk0ksNO'
@@ -1538,7 +1535,6 @@ components:
         - primary_album
         - duration_ms
         - release_year
-        - cover_url
         - artists
         - genres
         - releases
@@ -1554,10 +1550,6 @@ components:
           type: string
           format: uuid
           nullable: true
-        acoustid_score:
-          type: number
-          format: float
-          nullable: true
         title:
           type: string
         artist_display:
@@ -1570,13 +1562,6 @@ components:
         release_year:
           type: integer
           nullable: true
-        cover_url:
-          type: string
-          nullable: true
-          description: |
-            Cover Art Archive URL for the first usable release in
-            `releases_summary`, or `null` when no valid release or release-group
-            MBID is stored.
         artists:
           type: array
           description: Ordered by `track_artists.position`.
@@ -1589,6 +1574,9 @@ components:
             $ref: '#/components/schemas/GenreTag'
         releases:
           type: array
+          description: |
+            Releases matched to the track, ordered by normalized title and MBID.
+            Sourced from `track_release_cover_art`; cover-art data is omitted.
           items:
             $ref: '#/components/schemas/ReleaseItem'
         external_links:
@@ -1645,28 +1633,18 @@ components:
       type: object
       required:
         - title
-        - date
+        - artist
+        - mbid
       properties:
         title:
           type: string
-        date:
+        artist:
           type: string
-          format: date
           nullable: true
+          description: Release artist; `null` when the source row has none.
         mbid:
           type: string
           format: uuid
-          nullable: true
-        status:
-          type: string
-          nullable: true
-        country:
-          type: string
-          nullable: true
-        release_group_mbid:
-          type: string
-          format: uuid
-          nullable: true
 
     ExternalLink:
       type: object
