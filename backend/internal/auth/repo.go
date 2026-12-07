@@ -51,23 +51,32 @@ func (r *PostgresUserRepository) CreateUser(ctx context.Context, user *User) err
 	return nil
 }
 
-// userColumns is the single source of truth for the column order that scanUser
+// UserColumns is the single source of truth for the column order that ScanUser
 // expects. Both read paths share it so a new column cannot silently desync the
 // SELECT list from the Scan targets.
-const userColumns = `id, username, email, password_hash, role, is_active,
+//
+// It is exported because the oauth feature reads users through the same shape;
+// a second hand-written list would drift. password_hash is COALESCEd to '' for
+// Google-only users, whose local password is NULL. An empty hash is not a
+// valid bcrypt hash, so it can never match a password.
+const UserColumns = `id, username, email, COALESCE(password_hash, '') AS password_hash, role, is_active,
 		       email_verified, failed_logins, locked_until, last_login_at,
 		       created_at, updated_at`
 
-// GetUserByUsername returns the user with the given username by exact match.
+// GetUserByIdentifier returns the user whose username or email matches the
+// given identifier. Usernames cannot contain '@' (see validateUsername) and a
+// valid email always does, so one identifier can never match two different rows.
+// Both columns are stored lower-case; the service normalises the identifier.
 // It returns ErrUserNotFound when no row matches.
-func (r *PostgresUserRepository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
+func (r *PostgresUserRepository) GetUserByIdentifier(ctx context.Context, identifier string) (*User, error) {
 	const query = `
-		SELECT ` + userColumns + `
+		SELECT ` + UserColumns + `
 		FROM users
-		WHERE username = $1
+		WHERE username = $1 OR email = $1
+		LIMIT 1
 	`
 
-	user, err := scanUser(r.pool.QueryRow(ctx, query, username))
+	user, err := ScanUser(r.pool.QueryRow(ctx, query, identifier))
 	if err != nil {
 		return nil, err
 	}
@@ -80,12 +89,12 @@ func (r *PostgresUserRepository) GetUserByUsername(ctx context.Context, username
 // tokens from a refresh token issued before the deactivation.
 func (r *PostgresUserRepository) GetUserByID(ctx context.Context, id int64) (*User, error) {
 	const query = `
-		SELECT ` + userColumns + `
+		SELECT ` + UserColumns + `
 		FROM users
 		WHERE id = $1
 	`
 
-	user, err := scanUser(r.pool.QueryRow(ctx, query, id))
+	user, err := ScanUser(r.pool.QueryRow(ctx, query, id))
 	if err != nil {
 		return nil, err
 	}
@@ -163,9 +172,35 @@ func (r *PostgresUserRepository) RecordSuccessfulLogin(ctx context.Context, user
 	return nil
 }
 
-// scanUser scans one row selected in userColumns order, translating pgx's
-// no-rows sentinel into ErrUserNotFound for every read path.
-func scanUser(row pgx.Row) (*User, error) {
+// UpdatePassword replaces the stored bcrypt hash for one user and clears the
+// throttle state in the same statement. Clearing failed_logins/locked_until is
+// safe because the service only calls this after the current password has been
+// verified.
+func (r *PostgresUserRepository) UpdatePassword(ctx context.Context, userID int64, passwordHash string) error {
+	const query = `
+		UPDATE users
+		SET password_hash = $2,
+		    failed_logins = 0,
+		    locked_until  = NULL,
+		    updated_at    = now()
+		WHERE id = $1
+	`
+
+	tag, err := r.pool.Exec(ctx, query, userID, passwordHash)
+	if err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
+
+	return nil
+}
+
+// ScanUser scans one row selected in UserColumns order, translating pgx's
+// no-rows sentinel into ErrUserNotFound for every read path. It is exported so
+// the oauth feature can read users without duplicating the column contract.
+func ScanUser(row pgx.Row) (*User, error) {
 	var user User
 	err := row.Scan(
 		&user.ID,

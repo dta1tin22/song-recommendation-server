@@ -6,6 +6,8 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
@@ -14,9 +16,9 @@ import (
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, catalogHandler *catalog.Handler, trackHandler *track.Handler) *chi.Mux {
+func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, oauthHandler *oauth.Handler, resetHandler *passwordreset.Handler) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(chimiddleware.Logger)
+	r.Use(requestLogger)
 	r.Use(chimiddleware.Recoverer)
 
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +35,24 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Route("/auth", func(r chi.Router) {
 			authHandler.Routes(r)
+
+			// Public by design: the visitor has forgotten their password, so
+			// there is no bearer token. The emailed single-use link is the
+			// credential, and both endpoints are rate limited.
+			resetHandler.Routes(r)
+
+			// Session-bound endpoints share the subtree but not the public
+			// credentials: exactly one bearer token opens this group.
+			r.Group(func(r chi.Router) {
+				r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+				authHandler.ProtectedRoutes(r)
+			})
+
+			// Public by design: Google cannot send a JWT. The signed state
+			// cookie plus PKCE protects the callback.
+			r.Route("/google", func(r chi.Router) {
+				oauthHandler.Routes(r)
+			})
 		})
 
 		// Track metadata is public: guests may read it without a JWT or API key.

@@ -63,6 +63,16 @@ info:
     attempts with the correct password. The lock expires on its own; a
     successful login resets the counter.
 
+    ### Google sign-in
+    Google is an alternative way to obtain the same JWT + refresh token pair, not
+    a third credential type. `GET /api/v1/auth/google/login` redirects to Google
+    with a signed state cookie and a PKCE challenge;
+    `GET /api/v1/auth/google/callback` verifies the ID token and redirects to the
+    SPA with a 60-second single-use code; `POST /api/v1/auth/google/exchange`
+    trades that code for a standard `LoginResponse`. Tokens are never placed in a
+    URL. Google identities are matched by the ID token's `sub` claim only, and
+    Google's own access/refresh tokens are neither requested nor stored.
+
     ### Conventions
     - All request and response bodies are `application/json`.
     - Request bodies are capped at 1 MiB and must contain exactly one JSON
@@ -77,6 +87,8 @@ info:
 tags:
   - name: Auth
     description: Registration, login, refresh-token rotation and logout.
+  - name: Google OAuth
+    description: Browser-based Google sign-in that produces the same session as `/login`.
   - name: API Keys
     description: Create, list and revoke API keys for the authenticated user.
   - name: Tracks
@@ -237,9 +249,12 @@ paths:
         server-side only as a SHA-256 hash. Its lifetime defaults to 168 hours.
 
         Every authentication failure returns the same `401` response, so the API
-        never reveals whether a username exists or whether an account is
-        inactive. The single deliberate exception is `423` for a locked account,
-        which is accepted in exchange for clearer client behaviour.
+        never reveals whether an account exists or whether it is inactive. The
+        single deliberate exception is `423` for a locked account, which is
+        accepted in exchange for clearer client behaviour.
+
+        The `username` field accepts either a username or an email address. The
+        field name is kept for compatibility; there is no separate email field.
       requestBody:
         required: true
         description: |
@@ -252,6 +267,10 @@ paths:
               valid:
                 value:
                   username: alice
+                  password: password123
+              validEmail:
+                value:
+                  username: alice@example.com
                   password: password123
       responses:
         '200':
@@ -519,6 +538,418 @@ paths:
                     error:
                       code: invalid_input
                       message: refresh token is required
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: The request body exceeds the 1 MiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/password/forgot:
+    post:
+      tags:
+        - Auth
+      summary: Email a password-reset link
+      operationId: requestPasswordReset
+      description: |
+        Starts "forgot password". When the address belongs to an active account
+        that has a local password, a single-use link is emailed:
+        `<FRONTEND_URL>/reset-password?token=...`. The link expires after
+        `PASSWORD_RESET_TTL_MINUTES` (default 30). Requesting another link retires
+        the previous one.
+
+        A well-formed request always answers `202` with the same body, whether or
+        not the address is registered, so the endpoint cannot be used to find out
+        which emails have accounts. Google-only accounts receive no link.
+
+        Public; no bearer token. Limited to 5 requests per address and 20 per
+        client address per hour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+            examples:
+              valid:
+                value:
+                  email: alice@example.com
+      responses:
+        '202':
+          description: Accepted. Identical for registered and unregistered addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+              example:
+                message: if the email belongs to an account, a reset link has been sent
+        '400':
+          description: |
+            - `invalid_body` — not a single valid JSON object, an unknown field,
+              or a body over 1 MiB.
+            - `invalid_input` — `email` is not a valid address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: The request body exceeds the 1 MiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests for this address or from this client (`too_many_requests`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/password/reset:
+    post:
+      tags:
+        - Auth
+      summary: Set a new password with an emailed token
+      operationId: resetPassword
+      description: |
+        Spends the token from a reset link and sets the new password. In one
+        transaction it also clears the login lockout, deletes **every** refresh
+        token of the account (all devices are signed out) and marks the token
+        used. Access tokens already issued keep working until they expire. The
+        caller is not signed in afterwards; send them to the login page.
+
+        Unknown, already used, expired and deactivated-account tokens all answer
+        `401 invalid_reset_token`. A password that fails validation answers `400`
+        without spending the token, so the user can retry with the same link.
+
+        Public; no bearer token. Limited to 30 requests per client address per
+        hour. Responses carry `Cache-Control: no-store`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: The password was changed. No body is sent.
+        '400':
+          description: |
+            - `invalid_body` — not a single valid JSON object, an unknown field,
+              or a body over 1 MiB.
+            - `invalid_input` — the new password is too short or too long.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: The link cannot be used (`invalid_reset_token`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_reset_token
+                  message: invalid or expired reset link
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: The request body exceeds the 1 MiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests from this client (`too_many_requests`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/google/login:
+    get:
+      tags:
+        - Google OAuth
+      summary: Start the Google sign-in flow
+      operationId: startGoogleLogin
+      description: |
+        Sets a short-lived, HMAC-signed `oauth_google_state` cookie and redirects
+        the browser to Google's authorization endpoint.
+
+        The cookie is `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth/google` and
+        `Secure` when the configured redirect URL is `https`. It holds the CSRF
+        state plus the PKCE verifier, signed so the client cannot alter it. It is
+        cleared by `/callback` on every outcome.
+
+        This endpoint must be followed as a normal top-level navigation. Fetching
+        it with XHR is pointless: the browser has to follow the cross-site
+        redirect for the Google consent screen to appear.
+
+        Limited to 30 requests per minute per client address. Over the limit the
+        browser is redirected back to the login page with `google_failed` rather
+        than receiving an error page.
+      responses:
+        '302':
+          description: |
+            Redirect to Google with `state`, `code_challenge` and
+            `code_challenge_method=S256`, and `Set-Cookie` for the state cookie.
+          headers:
+            Location:
+              description: Google's authorization endpoint, including the query.
+              schema:
+                type: string
+              example: >-
+                https://accounts.google.com/o/oauth2/auth?client_id=…&redirect_uri=…&response_type=code&scope=openid+email+profile&state=…&code_challenge=…&code_challenge_method=S256
+            Set-Cookie:
+              description: |
+                `oauth_google_state=<signed payload>; Path=/api/v1/auth/google;
+                HttpOnly; SameSite=Lax; Max-Age=<OAUTH_STATE_TTL>`, plus
+                `Secure` in an https deployment.
+              schema:
+                type: string
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                enum:
+                  - no-store
+            Referrer-Policy:
+              description: Always `no-referrer`, so the query never reaches a third party.
+              schema:
+                type: string
+                enum:
+                  - no-referrer
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+
+  /api/v1/auth/google/callback:
+    get:
+      tags:
+        - Google OAuth
+      summary: Complete the Google sign-in flow
+      operationId: googleCallback
+      description: |
+        Google redirects here after the user consents. The handler:
+
+        1. Clears the state cookie before doing anything else, so it is
+           single-use whatever the outcome.
+        2. Rejects a provider `error` parameter (user cancelled, access denied).
+        3. Verifies the cookie signature and expiry, then compares the URL
+           `state` with the cookie's in constant time.
+        4. Exchanges the code with the PKCE verifier at Google, verifies the ID
+           token's signature, issuer, audience and expiry, and requires
+           `email_verified: true`.
+        5. Matches the local user by the ID token's `sub` claim — never by email.
+           A new Google user is created with the role `user`, no password, and
+           `email_verified: true`. If a local account already owns the email, the
+           login is rejected instead of auto-linked.
+        6. Stores a 60-second single-use code and redirects to the SPA.
+
+        No token is ever put in a URL. Any failure redirects to the login page
+        with a stable `error` code from the table below.
+
+        | `error` value | Cause |
+        | --- | --- |
+        | `google_cancelled` | Google returned an `error` parameter (for example `access_denied`) |
+        | `invalid_state` | Cookie missing, tampered, expired, or `state` mismatch |
+        | `email_not_verified` | Google reported the email as unverified |
+        | `account_conflict` | The email already belongs to a password account |
+        | `account_disabled` | The matched account has `is_active = false` |
+        | `google_failed` | Code exchange, ID-token verification, or any other failure |
+      parameters:
+        - name: code
+          in: query
+          required: false
+          description: Authorization code issued by Google. Absent when `error` is present.
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: Must match the value inside the signed state cookie.
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          description: Provider error code, for example `access_denied`.
+          schema:
+            type: string
+      responses:
+        '302':
+          description: |
+            Either the SPA callback page with a one-time code, or the login page
+            with an error code. The state cookie is always expired in the same
+            response.
+          headers:
+            Location:
+              description: |
+                `${FRONTEND_URL}/auth/callback?code=<60s single-use code>` on
+                success, or `${FRONTEND_URL}/login?error=<code>` on failure.
+              schema:
+                type: string
+              examples:
+                success:
+                  value: http://localhost:5173/auth/callback?code=Zm9vYmFyYmF6cXV1eA
+                conflict:
+                  value: http://localhost:5173/login?error=account_conflict
+            Set-Cookie:
+              description: |
+                `oauth_google_state=; Path=/api/v1/auth/google; Max-Age=0` —
+                every callback response expires the cookie.
+              schema:
+                type: string
+            Cache-Control:
+              description: Always `no-store`.
+              schema:
+                type: string
+                enum:
+                  - no-store
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+
+  /api/v1/auth/google/exchange:
+    post:
+      tags:
+        - Google OAuth
+      summary: Exchange a one-time Google login code for tokens
+      operationId: exchangeGoogleLoginCode
+      description: |
+        Consumes the one-time code delivered to the SPA by `/callback` and returns
+        the same payload as `POST /api/v1/auth/login`. The code is valid for 60
+        seconds, works exactly once, and lives only in the API process's memory.
+
+        The user is re-read at exchange time, so an account deactivated or deleted
+        between the callback and the exchange is rejected. This is the only step
+        that mints tokens: the code itself is never a credential.
+
+        Limited to 30 requests per minute per client address.
+
+        Note the error vocabulary differs from the redirect flow: a browser sees
+        `?error=` codes, while this endpoint uses the standard error envelope.
+      requestBody:
+        required: true
+        description: |
+          Exactly one JSON object, maximum 1 MiB. Unknown fields cause a 400.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GoogleExchangeRequest'
+            examples:
+              valid:
+                value:
+                  code: Zm9vYmFyYmF6cXV1eA
+      responses:
+        '200':
+          description: |
+            A normal session. The body is byte-for-byte the `LoginResponse` shape,
+            sent with `Cache-Control: no-store`.
+          headers:
+            Cache-Control:
+              description: Always `no-store`, because the body contains tokens.
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          description: |
+            The request body was rejected.
+
+            - `invalid_body` — not a single valid JSON object, an unknown field,
+              a field with the wrong type, an empty body, or a body over 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                malformed:
+                  value:
+                    error:
+                      code: invalid_body
+                      message: request body is empty
+        '401':
+          description: |
+            The code is unknown, expired, or already used. Deliberately
+            indistinguishable: a replayed code and a code that never existed get
+            the same response.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidCode:
+                  value:
+                    error:
+                      code: invalid_code
+                      message: invalid or expired login code
+        '403':
+          description: |
+            The account was deactivated between the callback and the exchange. No
+            tokens are issued.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                disabled:
+                  value:
+                    error:
+                      code: account_disabled
+                      message: account is disabled
+        '429':
+          description: Too many exchange attempts from this client address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                rateLimited:
+                  value:
+                    error:
+                      code: too_many_requests
+                      message: too many requests, try again later
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -960,7 +1391,10 @@ components:
       properties:
         username:
           type: string
-          description: Case-insensitive; lower-cased by the server before lookup.
+          description: |
+            A username **or** an email address. Case-insensitive; trimmed and
+            lower-cased by the server before lookup. The historical field name
+            is kept for compatibility — there is no separate `email` field.
           example: alice
         password:
           type: string
@@ -1006,6 +1440,64 @@ components:
             not extended by failed requests.
         user:
           $ref: '#/components/schemas/User'
+
+    GoogleExchangeRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        The one-time code from the `/callback` redirect. Unknown fields are
+        rejected with `400 invalid_body`.
+      required:
+        - code
+      properties:
+        code:
+          type: string
+          format: password
+          writeOnly: true
+          description: |
+            Opaque 43-character value valid for 60 seconds and usable exactly
+            once. It is not a token: no session exists until it is exchanged.
+          example: Zm9vYmFyYmF6cXV1eA
+
+    ForgotPasswordRequest:
+      type: object
+      additionalProperties: false
+      description: Unknown fields are rejected with `400 invalid_body`.
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          description: |
+            The address to send the reset link to. Trimmed and lower-cased before
+            use.
+
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      description: Unknown fields are rejected with `400 invalid_body`.
+      required:
+        - token
+        - new_password
+      properties:
+        token:
+          type: string
+          format: password
+          writeOnly: true
+          description: |
+            The `token` query parameter of the emailed link. Single-use; it dies
+            the moment a reset succeeds.
+        new_password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 8
+          maxLength: 72
+          description: |
+            Same rules as registration: at least 8 characters and at most 72
+            bytes. It is never trimmed.
 
     RefreshRequest:
       type: object
@@ -1514,6 +2006,10 @@ components:
             - invalid_credentials
             - account_locked
             - invalid_refresh_token
+            - invalid_reset_token
+            - invalid_code
+            - account_disabled
+            - too_many_requests
             - unauthorized
             - payload_too_large
             - not_found

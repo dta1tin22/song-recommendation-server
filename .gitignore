@@ -9,3 +9,9 @@
 *.sln
 *.sw?
 AGENTS.md
+
+# Local auth test artifacts from the manual REST Client collection.
+# login-response.json holds a raw access token and a single-use refresh token.
+/login.json
+/register.json
+/login-response.json
