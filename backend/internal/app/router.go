@@ -63,19 +63,14 @@ func NewRouter(
 			})
 		})
 
-		// Track metadata is public: guests may read it without a JWT or API key.
+		// Track metadata and similar-track lookups are public: guests may use
+		// them without a JWT or API key. The lookup is rate limited.
 		trackHandler.Routes(r)
+		catalogHandler.Routes(r)
 
 		r.Route("/api-keys", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
 			apiKeyHandler.Routes(r)
-		})
-
-		// Catalog reads and similar-track lookups are web-user endpoints: one
-		// middleware mount covers the whole catalog domain.
-		r.Group(func(r chi.Router) {
-			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
-			catalogHandler.Routes(r)
 		})
 	})
 

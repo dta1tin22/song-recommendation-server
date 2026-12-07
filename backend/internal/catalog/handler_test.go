@@ -44,6 +44,30 @@ func TestSimilarTracksRouteMounted(t *testing.T) {
 	}
 }
 
+func TestSimilarTracksRateLimit(t *testing.T) {
+	router := newCatalogRouter()
+	call := func(remoteAddr string) int {
+		req := httptest.NewRequest(http.MethodPost, "/tracks/similar", strings.NewReader(`{"seed":{"trackId":1}}`))
+		req.RemoteAddr = remoteAddr
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+
+		return rec.Code
+	}
+
+	for i := 1; i <= 120; i++ {
+		if code := call("192.0.2.1:1000"); code != http.StatusOK {
+			t.Fatalf("request %d = %d, want 200", i, code)
+		}
+	}
+	if code := call("192.0.2.1:2000"); code != http.StatusTooManyRequests {
+		t.Errorf("request 121 = %d, want 429", code)
+	}
+	if code := call("192.0.2.2:1000"); code != http.StatusOK {
+		t.Errorf("another address = %d, want 200", code)
+	}
+}
+
 // TestNextRecommendationsRouteRemoved pins the hard cut: the old path must not
 // answer, so re-registering it by accident fails the suite.
 func TestNextRecommendationsRouteRemoved(t *testing.T) {

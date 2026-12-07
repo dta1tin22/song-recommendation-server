@@ -5,26 +5,40 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/ratelimit"
 
 	"github.com/go-chi/chi/v5"
 )
 
-// Handler exposes the catalog endpoints. Routes is mounted on an
-// already-protected router: authentication is the router's responsibility, so
-// nothing here reads credentials.
+const (
+	// The lookup is public and each call runs a vector search, so it is limited
+	// per client address. The window is short because ordinary browsing makes
+	// one call per track page.
+	similarPerIP       = 120
+	similarLimitWindow = time.Minute
+)
+
+// Handler exposes the catalog endpoints. They are public, so nothing here reads
+// credentials.
 type Handler struct {
 	svc *Service
+
+	similarByIP *ratelimit.Limiter
 }
 
 func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc}
+	return &Handler{
+		svc:         svc,
+		similarByIP: ratelimit.New(similarPerIP, similarLimitWindow),
+	}
 }
 
 // Routes registers the catalog paths relative to their mount point. Track
-// metadata lives in the public track package; this handler only owns the
-// authenticated similar-track lookup.
+// metadata lives in the track package; this handler only owns the
+// similar-track lookup.
 func (h *Handler) Routes(r chi.Router) {
 	r.Post("/tracks/similar", h.SimilarTracks)
 }
@@ -72,6 +86,11 @@ type similarTracksResponse struct {
 
 // SimilarTracks handles POST /api/v1/tracks/similar.
 func (h *Handler) SimilarTracks(w http.ResponseWriter, r *http.Request) {
+	if !h.similarByIP.Allow(httpx.ClientIP(r)) {
+		httpx.WriteError(w, http.StatusTooManyRequests, "too_many_requests", "too many requests, try again later")
+		return
+	}
+
 	var req similarTracksRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		httpx.WriteDecodeError(w, err)
