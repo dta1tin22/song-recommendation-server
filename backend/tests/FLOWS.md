@@ -679,6 +679,53 @@ one otherwise. Never echo the raw query value into the page.
 
 ---
 
+## 4b. Forgot Password Flow
+
+A signed-out user asks for a link by email, opens it, and chooses a new password.
+
+### Sequence
+
+1. `POST /api/v1/auth/password/forgot` with `{"email": "..."}`.
+2. The API answers `202` with the same body **whether or not the address is
+   registered**. Nothing in the response, status or error code reveals an account.
+3. For an active account with a local password, the API stores the SHA-256 of a new
+   256-bit token (retiring any earlier unused one) and emails
+   `<FRONTEND_URL>/reset-password?token=<raw>`. Google-only and deactivated
+   accounts get no email.
+4. The SPA route `/reset-password` reads the token, removes it from the address
+   bar, and asks for a new password.
+5. `POST /api/v1/auth/password/reset` with `{"token": "...", "new_password": "..."}`
+   answers `204`.
+
+### What a successful reset does (one transaction)
+
+- replaces `users.password_hash` and clears the login lockout;
+- deletes **every** refresh token of the user, so all devices are signed out;
+- marks the token (and any other unused token of that user) as used.
+
+It does not sign the user in. Access tokens already issued stay valid until they
+expire, because `RequireAuth` is stateless.
+
+### Failure modes
+
+| Situation | Response |
+| --- | --- |
+| Unknown, used, expired token, or account deactivated since | `401 invalid_reset_token` (one answer for all) |
+| New password shorter than 8 or longer than 72 bytes | `400 invalid_input`; the token is **not** spent |
+| Malformed email on `/forgot` | `400 invalid_input` |
+| More than 5 `/forgot` per address, 20 per client, or 30 `/reset` per client, per hour | `429 too_many_requests` |
+| Mail provider down | Still `202`; the failure is logged and the user can ask again |
+
+### Rules that must not change
+
+- The link is built from `FRONTEND_URL`, never from the request's `Host`.
+- The raw token is never stored or logged. Only the development-only `log` mail
+  driver prints it, and the API refuses to start with that driver over https.
+- The email is sent in the background so response time does not reveal whether the
+  account exists.
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:
@@ -693,9 +740,10 @@ The body shape is always the same:
 | `invalid_input` | 400 | Field validation failed |
 | `invalid_credentials` | 401 | Wrong password, unknown user, or inactive account |
 | `invalid_refresh_token` | 401 | Unknown, expired, rotated, replayed, or orphaned token |
+| `invalid_reset_token` | 401 | Reset link unknown, used, expired, or its account was deactivated |
 | `invalid_code` | 401 | Google one-time code unknown, expired or already used |
 | `account_disabled` | 403 | Account deactivated before the Google code was exchanged |
-| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address |
+| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, or the hourly password-reset limits |
 | `unauthorized` | 401 | Missing/invalid JWT or API key |
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
 | `not_found` | 404 | Unknown route, or unknown/foreign/revoked key |

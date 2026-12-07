@@ -533,6 +533,151 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/auth/password/forgot:
+    post:
+      tags:
+        - Auth
+      summary: Email a password-reset link
+      operationId: requestPasswordReset
+      description: |
+        Starts "forgot password". When the address belongs to an active account
+        that has a local password, a single-use link is emailed:
+        `<FRONTEND_URL>/reset-password?token=...`. The link expires after
+        `PASSWORD_RESET_TTL_MINUTES` (default 30). Requesting another link retires
+        the previous one.
+
+        A well-formed request always answers `202` with the same body, whether or
+        not the address is registered, so the endpoint cannot be used to find out
+        which emails have accounts. Google-only accounts receive no link.
+
+        Public; no bearer token. Limited to 5 requests per address and 20 per
+        client address per hour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+            examples:
+              valid:
+                value:
+                  email: alice@example.com
+      responses:
+        '202':
+          description: Accepted. Identical for registered and unregistered addresses.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+              example:
+                message: if the email belongs to an account, a reset link has been sent
+        '400':
+          description: |
+            - `invalid_body` — not a single valid JSON object, an unknown field,
+              or a body over 1 MiB.
+            - `invalid_input` — `email` is not a valid address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: The request body exceeds the 1 MiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests for this address or from this client (`too_many_requests`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/password/reset:
+    post:
+      tags:
+        - Auth
+      summary: Set a new password with an emailed token
+      operationId: resetPassword
+      description: |
+        Spends the token from a reset link and sets the new password. In one
+        transaction it also clears the login lockout, deletes **every** refresh
+        token of the account (all devices are signed out) and marks the token
+        used. Access tokens already issued keep working until they expire. The
+        caller is not signed in afterwards; send them to the login page.
+
+        Unknown, already used, expired and deactivated-account tokens all answer
+        `401 invalid_reset_token`. A password that fails validation answers `400`
+        without spending the token, so the user can retry with the same link.
+
+        Public; no bearer token. Limited to 30 requests per client address per
+        hour. Responses carry `Cache-Control: no-store`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '204':
+          description: The password was changed. No body is sent.
+        '400':
+          description: |
+            - `invalid_body` — not a single valid JSON object, an unknown field,
+              or a body over 1 MiB.
+            - `invalid_input` — the new password is too short or too long.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: The link cannot be used (`invalid_reset_token`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_reset_token
+                  message: invalid or expired reset link
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed'
+        '413':
+          description: The request body exceeds the 1 MiB limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Too many requests from this client (`too_many_requests`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/auth/google/login:
     get:
       tags:
@@ -1202,6 +1347,46 @@ components:
             once. It is not a token: no session exists until it is exchanged.
           example: Zm9vYmFyYmF6cXV1eA
 
+    ForgotPasswordRequest:
+      type: object
+      additionalProperties: false
+      description: Unknown fields are rejected with `400 invalid_body`.
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          description: |
+            The address to send the reset link to. Trimmed and lower-cased before
+            use.
+
+    ResetPasswordRequest:
+      type: object
+      additionalProperties: false
+      description: Unknown fields are rejected with `400 invalid_body`.
+      required:
+        - token
+        - new_password
+      properties:
+        token:
+          type: string
+          format: password
+          writeOnly: true
+          description: |
+            The `token` query parameter of the emailed link. Single-use; it dies
+            the moment a reset succeeds.
+        new_password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 8
+          maxLength: 72
+          description: |
+            Same rules as registration: at least 8 characters and at most 72
+            bytes. It is never trimmed.
+
     RefreshRequest:
       type: object
       additionalProperties: false
@@ -1466,6 +1651,7 @@ components:
             - invalid_credentials
             - account_locked
             - invalid_refresh_token
+            - invalid_reset_token
             - invalid_code
             - account_disabled
             - too_many_requests
