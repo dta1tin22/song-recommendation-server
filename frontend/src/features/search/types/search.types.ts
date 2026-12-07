@@ -4,20 +4,7 @@ export interface TrackSuggestion {
   artistDisplay: string;
 }
 
-export interface SeedTrack {
-  title: string;
-  artist: string;
-  album: string;
-  label: string;
-  year: string;
-  country: string;
-  catalogRef: string;
-  moods: string[];
-  genres: string[];
-}
-
-export interface SearchResult {
-  rank: string;
-  title: string;
-  similarity: string;
+export interface SearchResultsPage {
+  tracks: TrackSuggestion[];
+  hasMore: boolean;
 }

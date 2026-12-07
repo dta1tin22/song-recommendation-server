@@ -1,84 +1,86 @@
-import { useSearchParams } from "react-router";
+import { Search } from "lucide-react";
+import { Link, useSearchParams } from "react-router";
 
+import { Button } from "@/components/ui/button";
+
+import { MAX_RESULTS_PAGE, RESULTS_PER_PAGE } from "../api/results";
 import { SearchResultList } from "../components/search-result-list";
-import { SeedTrackCard } from "../components/seed-track-card";
-import type { SeedTrack, SearchResult } from "../types/search.types";
-
-const SEED_TRACK: SeedTrack = {
-  title: "Alberto Balsalm",
-  artist: "Aphex Twin",
-  album: "...I Care Because You Do",
-  label: "Warp Records",
-  year: "1995",
-  country: "UK",
-  catalogRef: "WARP LP30",
-  moods: ["Melancholic", "Hypnotic", "Warm", "Introspective"],
-  genres: ["IDM", "Ambient Techno", "Downtempo"],
-};
-
-const RESULTS: SearchResult[] = [
-  { rank: "01", title: "Boards of Canada — Roygbiv", similarity: "97.4%" },
-  { rank: "02", title: "Burial — Archangel", similarity: "95.8%" },
-  { rank: "03", title: "Basic Channel — Phylyps Trak", similarity: "94.2%" },
-  { rank: "04", title: "Orbital — Halcyon and On and On", similarity: "93.7%" },
-  { rank: "05", title: "Autechre — Vletrmx21", similarity: "92.5%" },
-  { rank: "06", title: "Massive Attack — Teardrop", similarity: "91.8%" },
-  { rank: "07", title: "Four Tet — Rounds", similarity: "90.4%" },
-  { rank: "08", title: "Global Communication — 14 31", similarity: "89.6%" },
-  { rank: "09", title: "Biosphere — Poa Alpina", similarity: "88.9%" },
-  { rank: "10", title: "Portishead — Roads", similarity: "87.5%" },
-  { rank: "11", title: "The Future Sound of London — Papua New Guinea", similarity: "86.8%" },
-  { rank: "12", title: "Ulrich Schnauss — A Strangely Isolated Place", similarity: "85.9%" },
-];
+import { useSearchResults } from "../hooks/use-search-results";
 
 export function SearchPage() {
-  const [searchParams] = useSearchParams();
-  const query = searchParams.get("q");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = searchParams.get("q")?.trim() ?? "";
+  const requested = Number(searchParams.get("page") ?? 1);
+  const page = Number.isInteger(requested)
+    ? Math.min(Math.max(requested, 1), MAX_RESULTS_PAGE)
+    : 1;
+  const { data, loading, failed } = useSearchResults(query, page);
+
+  const pageLink = (target: number) =>
+    `?${new URLSearchParams({ q: query, page: String(target) })}`;
 
   return (
-    <div className="mx-auto w-full max-w-[1120px] p-6">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-y-2 border-b border-border pb-4 font-mono text-xs text-muted-foreground">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-foreground">QUERY</span>
-          <span className="text-border">/</span>
-          <span className="max-w-[260px] truncate">{query ?? "ARCHIVE CATALOG #WAP059"}</span>
-          <span className="text-border">/</span>
-          <span className="font-medium text-primary">COSINE DISTANCE RANKED</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span>
-            MATCH POOL: <strong className="font-semibold text-foreground">14,289 TRACKS</strong>
-          </span>
-          <span className="text-border">|</span>
-          <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
-            CONFIDENCE: OPTIMAL
-          </span>
-        </div>
+    <div className="mx-auto w-full max-w-[800px] p-6">
+      <form
+        // Remount on navigation so back and forward restore the typed text.
+        key={query}
+        role="search"
+        className="mb-6 flex h-[52px] items-center gap-2 rounded-xl border border-border bg-background px-4 shadow-sm focus-within:ring-2 focus-within:ring-ring"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const value = String(new FormData(event.currentTarget).get("q") ?? "").trim();
+          setSearchParams(value ? { q: value } : {});
+        }}
+      >
+        <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+        <input
+          name="q"
+          type="text"
+          aria-label="Search track or artist"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={100}
+          defaultValue={query}
+          placeholder="Search track or artist..."
+          className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+        />
+        <Button type="submit" className="h-[38px] shrink-0">
+          Search
+        </Button>
+      </form>
+
+      <div role="status" className="text-sm text-muted-foreground">
+        {!query && <p>Type a track or artist name to search.</p>}
+        {loading && <p>Searching…</p>}
+        {failed && <p className="text-destructive">Search is unavailable. Try again later.</p>}
+        {data && data.tracks.length === 0 && (
+          <p>{page > 1 ? "No more results." : `No tracks match “${query}”.`}</p>
+        )}
       </div>
 
-      <div className="flex flex-col items-start gap-6 lg:flex-row">
-        <SeedTrackCard track={SEED_TRACK} />
-        <SearchResultList results={RESULTS} />
-      </div>
+      {data && data.tracks.length > 0 && (
+        <SearchResultList tracks={data.tracks} firstRank={(page - 1) * RESULTS_PER_PAGE + 1} />
+      )}
 
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 font-mono text-[11px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-4">
-          <span>
-            ARCHIVAL REVISION:{" "}
-            <strong className="font-semibold text-foreground">2024.11-RELEASE</strong>
-          </span>
-          <span>
-            INDEX TYPE:{" "}
-            <strong className="font-semibold text-foreground">
-              ACOUSTIC SPECTRAL HARMONICS
-            </strong>
-          </span>
-        </div>
-        <span>
-          KEY SIGNATURE: <strong className="font-semibold text-foreground">C MINOR</strong> •
-          TEMPO: <strong className="font-semibold text-foreground">94.2 BPM</strong>
-        </span>
-      </div>
+      {data && (page > 1 || data.hasMore) && (
+        <nav aria-label="Result pages" className="mt-4 flex items-center justify-between">
+          {page > 1 ? (
+            <Button asChild variant="ghost" size="sm">
+              <Link to={pageLink(page - 1)}>← Previous</Link>
+            </Button>
+          ) : (
+            <span />
+          )}
+          <span className="font-mono text-xs text-muted-foreground">Page {page}</span>
+          {data.hasMore ? (
+            <Button asChild variant="ghost" size="sm">
+              <Link to={pageLink(page + 1)}>Next →</Link>
+            </Button>
+          ) : (
+            <span />
+          )}
+        </nav>
+      )}
     </div>
   );
 }

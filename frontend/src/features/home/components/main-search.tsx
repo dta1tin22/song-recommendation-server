@@ -37,12 +37,11 @@ export function MainSearch() {
     navigate(generatePath(PATHS.track, { id: track.id }));
   };
 
-  // Enter or the button without a highlighted row: there is no single track to
-  // open yet, so show the list and highlight its first row.
+  // Enter or the button without a highlighted row opens the full result list.
   const submit = () => {
-    inputRef.current?.focus();
-    setOpen(true);
-    if (settled && debounced.trim() === query.trim() && items.length > 0) setActiveIndex(0);
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    navigate(`${PATHS.search}?${new URLSearchParams({ q: trimmed })}`);
   };
 
   useEffect(() => {
@@ -108,6 +107,7 @@ export function MainSearch() {
           className="h-full min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
           placeholder="Search track or artist..."
           spellCheck={false}
+          maxLength={100}
           type="text"
           value={query}
           onChange={(event) => {
