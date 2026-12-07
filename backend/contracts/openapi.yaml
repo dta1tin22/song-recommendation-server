@@ -12,8 +12,9 @@ info:
     - **JWT** — `POST /api/v1/auth/login` issues an HS256 JWT (with a unique
       `jti`, so every access token is distinct even when two are minted in the
       same second) plus a long-lived refresh token. Send it as
-      `Authorization: Bearer <token>`; every `/api/v1/api-keys` and
-      `/api/v1/tracks` operation requires it.
+      `Authorization: Bearer <token>`; every `/api/v1/api-keys`
+      operation requires it. Track metadata (`GET /api/v1/tracks/{id}`) is
+      public and needs no credential.
     - **API key** — an opaque `mk_…` secret created by
       `POST /api/v1/api-keys`, sent as `X-API-Key: mk_…`. This is the credential
       for external plugins. No operation is wired to it yet: the scheme is
@@ -38,20 +39,19 @@ info:
     revoked or expired is rejected with the same `401 unauthorized` as a bad JWT.
 
     ### Catalog
-    Track detail and similar-track lookups are backed by PostgreSQL. There is no
-    upload pipeline yet, so the catalog stays empty until data is imported: on a
-    fresh database every track ID is a `404` and similar-track lookups return
-    an empty page.
+    Track metadata and similar-track lookups are backed by PostgreSQL. There is
+    no upload pipeline yet, so a fresh database has no tracks: metadata lookups
+    return `404` and similar-track lookups return an empty page.
 
-    - Response IDs are JSON strings (`"1"`), because a 64-bit integer cannot be
-      represented losslessly in JavaScript. Request IDs (the seed and
-      `exclude_track_ids`) are JSON numbers.
+    - `GET /api/v1/tracks/{id}` is public. Its IDs are JSON numbers and its field
+      names are snake_case. `cover_url` is resolved from stored release MBIDs.
+    - `POST /api/v1/tracks/similar` requires a JWT. Its response IDs are JSON
+      strings (`"1"`), because a 64-bit integer cannot be represented losslessly
+      in JavaScript. Request IDs (the seed and `exclude_track_ids`) are JSON
+      numbers.
     - `matchConfidence` is a recommendation-layer score with no database column.
-      Detail lookups return a constant `0.95`; fallback similar-track lookups
-      return `0.85` until the matcher and vector engine exist.
-    - `relatedVariants` is read from `track_recording_variants` in insertion
-      order. `appearedInAlbums` stays `[]` until `releases_summary` is typed and
-      parsed.
+      The fallback similar-track lookup returns `0.85` until the matcher and
+      vector engine exist.
     - `POST /tracks/similar` never returns the seed track: a seed carrying
       `trackId` is added to the exclusion set by the server.
 
@@ -744,8 +744,8 @@ paths:
       description: |
         Public endpoint; no credentials required.
 
-        Arrays are always `[]`, never `null`. `cover_url` is `null` until
-        cover art ingestion exists.
+        Arrays are always `[]`, never `null`. `cover_url` is `null` when no
+        usable release or release-group MBID is stored.
       security: []
       parameters:
         - name: id
@@ -759,6 +759,15 @@ paths:
       responses:
         '200':
           description: Track metadata.
+          headers:
+            Cache-Control:
+              description: |
+                Shared cache for a short window. The catalog changes only when
+                it is re-imported.
+              schema:
+                type: string
+                enum:
+                  - 'public, max-age=300'
           content:
             application/json:
               schema:
@@ -794,17 +803,6 @@ paths:
                         status: null
                         country: null
                         release_group_mbid: null
-                    variants:
-                      - id: 1
-                        recording_mbid: 2b3c4d5e-6f7a-8b9c-0d1e-2f3a4b5c6d7e
-                        acoustid_id: 3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f
-                        acoustid_score: 0.98
-                        title: You're In My Way!
-                        artist_display: Nstryder
-                        duration_ms: 152000
-                        variant_type: other
-                        cover_url: null
-                        releases: []
                     external_links:
                       - type: free streaming
                         url: 'https://open.spotify.com/track/7kgTu64wW8N6s4GTk0ksNO'
@@ -887,8 +885,8 @@ components:
       bearerFormat: JWT
       description: |
         HS256 JWT issued by `POST /api/v1/auth/login`. Required by every
-        `/api/v1/api-keys` and `/api/v1/tracks` operation. The server validates
-        the signature, algorithm, issuer and
+        `/api/v1/api-keys` operation; track metadata is public and does not use
+        it. The server validates the signature, algorithm, issuer and
         expiry; it does not yet consult a revocation list or re-check the
         account's active state on each request.
 
@@ -1544,7 +1542,6 @@ components:
         - artists
         - genres
         - releases
-        - variants
         - external_links
       properties:
         id:
@@ -1576,7 +1573,10 @@ components:
         cover_url:
           type: string
           nullable: true
-          description: Always `null` until cover art ingestion exists.
+          description: |
+            Cover Art Archive URL for the first usable release in
+            `releases_summary`, or `null` when no valid release or release-group
+            MBID is stored.
         artists:
           type: array
           description: Ordered by `track_artists.position`.
@@ -1591,11 +1591,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ReleaseItem'
-        variants:
-          type: array
-          description: Excludes `primary` and `duplicate` variants.
-          items:
-            $ref: '#/components/schemas/TrackVariantItem'
         external_links:
           type: array
           items:
@@ -1672,55 +1667,6 @@ components:
           type: string
           format: uuid
           nullable: true
-
-    TrackVariantItem:
-      type: object
-      required:
-        - id
-        - recording_mbid
-        - acoustid_id
-        - acoustid_score
-        - title
-        - artist_display
-        - duration_ms
-        - variant_type
-        - cover_url
-        - releases
-      properties:
-        id:
-          type: integer
-          format: int64
-        recording_mbid:
-          type: string
-          format: uuid
-        acoustid_id:
-          type: string
-          format: uuid
-        acoustid_score:
-          type: number
-          format: float
-        title:
-          type: string
-        artist_display:
-          type: string
-        duration_ms:
-          type: integer
-          nullable: true
-        variant_type:
-          type: string
-          enum:
-            - other
-            - instrumental
-            - remix
-            - live
-        cover_url:
-          type: string
-          nullable: true
-          description: Always `null` until cover art ingestion exists.
-        releases:
-          type: array
-          items:
-            $ref: '#/components/schemas/ReleaseItem'
 
     ExternalLink:
       type: object

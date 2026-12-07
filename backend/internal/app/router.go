@@ -8,12 +8,13 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/httpx"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 
 	"github.com/go-chi/chi/v5"
 	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
-func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, catalogHandler *catalog.Handler) *chi.Mux {
+func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *apikey.Handler, catalogHandler *catalog.Handler, trackHandler *track.Handler) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(chimiddleware.Logger)
 	r.Use(chimiddleware.Recoverer)
@@ -33,6 +34,9 @@ func NewRouter(cfg *config.Config, authHandler *auth.Handler, apiKeyHandler *api
 		r.Route("/auth", func(r chi.Router) {
 			authHandler.Routes(r)
 		})
+
+		// Track metadata is public: guests may read it without a JWT or API key.
+		trackHandler.Routes(r)
 
 		r.Route("/api-keys", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))

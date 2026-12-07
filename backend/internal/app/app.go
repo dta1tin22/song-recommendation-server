@@ -16,6 +16,7 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/postgres"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/track"
 )
 
 func Run(cfg *config.Config) {
@@ -29,16 +30,19 @@ func Run(cfg *config.Config) {
 	// The interface-typed variable is the seam: the catalog reads Postgres, and
 	// a future implementation can replace it without touching the rest of the
 	// composition root.
-	var trackRepo catalog.Repository = catalog.NewRepository(dbPool)
+	var catalogRepo catalog.Repository = catalog.NewRepository(dbPool)
+	var metadataRepo track.Repository = track.NewRepository(dbPool)
 
 	authService := auth.NewService(userRepo, refreshRepo, cfg.JWTSecret, cfg.JWTTTL, cfg.RefreshTokenTTL, cfg.BCryptCost)
 	authHandler := auth.NewHandler(authService)
 	apiKeyService := apikey.NewService(apiKeyRepo)
 	apiKeyHandler := apikey.NewHandler(apiKeyService)
-	catalogService := catalog.NewService(trackRepo)
+	catalogService := catalog.NewService(catalogRepo)
 	catalogHandler := catalog.NewHandler(catalogService)
+	metadataService := track.NewService(metadataRepo)
+	metadataHandler := track.NewHandler(metadataService)
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, catalogHandler)
+	r := NewRouter(cfg, authHandler, apiKeyHandler, catalogHandler, metadataHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

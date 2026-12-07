@@ -79,21 +79,31 @@ GET {{baseUrl}}/api-keys
 Authorization: Bearer {{token}}
 
 ###
-# Catalog: Get Track Detail -> 200 (mock track 1)
-# Response IDs are strings; matchConfidence is the placeholder 0.95 and
-# appearedInAlbums/relatedVariants are always [] for now.
+# Track Metadata: Public Read -> 200
+# No Authorization header: guests may read track metadata.
+# IDs are JSON numbers, field names are snake_case, and every array is [].
+# The response carries Cache-Control: public, max-age=300.
 GET {{baseUrl}}/tracks/1
-Authorization: Bearer {{token}}
 
 ###
-# Catalog: Get Track Detail (Unknown) -> 404 not_found
-# Also the answer for a non-numeric id, so the path cannot probe id validity.
+# Track Metadata: Track With Related Recordings -> 200
+# Track 12236 exists in the imported local catalog and has rows in
+# track_recording_variants, but the response intentionally omits a variants
+# field. Only track, artist, genre, release and external-link data is returned.
+GET {{baseUrl}}/tracks/12236
+
+###
+# Track Metadata: Unknown ID -> 404 not_found
 GET {{baseUrl}}/tracks/999999
-Authorization: Bearer {{token}}
 
 ###
-# Catalog: Get Track Detail (No Token) -> 401 unauthorized
-GET {{baseUrl}}/tracks/1
+# Track Metadata: Invalid ID -> 404 not_found
+# Non-numeric and non-positive IDs use the same 404 as a missing track.
+GET {{baseUrl}}/tracks/not-a-number
+
+###
+# Track Metadata: Wrong Method -> 405 method_not_allowed
+POST {{baseUrl}}/tracks/1
 
 ###
 # Similar Tracks: Seed by Track ID -> 200
