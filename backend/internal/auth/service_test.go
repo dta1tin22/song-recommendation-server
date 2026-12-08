@@ -195,12 +195,13 @@ func newUser(t *testing.T, password string) *auth.User {
 		t.Fatalf("hash password: %v", err)
 	}
 	return &auth.User{
-		ID:           42,
-		Username:     "alice",
-		Email:        "alice@example.com",
-		PasswordHash: string(hash),
-		Role:         "user",
-		IsActive:     true,
+		ID:            42,
+		Username:      "alice",
+		Email:         "alice@example.com",
+		PasswordHash:  string(hash),
+		Role:          "user",
+		IsActive:      true,
+		EmailVerified: true,
 	}
 }
 
@@ -1073,5 +1074,46 @@ func TestChangePasswordReportsRepositoryFailure(t *testing.T) {
 
 	if err := changePassword(t, svc, testPassword, "another password"); err == nil {
 		t.Fatal("an infrastructure failure must be reported")
+	}
+}
+
+func TestLoginRequiresVerifiedEmail(t *testing.T) {
+	user := newUser(t, "correct-password")
+	user.EmailVerified = false
+	tokens := newFakeRefreshRepository()
+	svc := newService(&fakeUserRepository{user: user}, tokens)
+
+	if _, err := login(t, svc, "wrong-password"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Errorf("wrong password: error = %v, want ErrInvalidCredentials", err)
+	}
+	result, err := login(t, svc, "correct-password")
+	if !errors.Is(err, auth.ErrEmailUnverified) || result != nil {
+		t.Errorf("correct password: result = %v, error = %v, want ErrEmailUnverified", result, err)
+	}
+}
+
+type recordingSender struct {
+	emails []string
+	err    error
+}
+
+func (r *recordingSender) SendVerification(_ context.Context, _ int64, email string) error {
+	r.emails = append(r.emails, email)
+	return r.err
+}
+
+func TestRegisterSendsVerificationAndSurvivesItsFailure(t *testing.T) {
+	sender := &recordingSender{err: errors.New("mail down")}
+	svc := newService(&fakeUserRepository{}, newFakeRefreshRepository())
+	svc.SetVerificationSender(sender)
+
+	user, err := svc.Register(context.Background(), auth.RegisterInput{
+		Username: "alice", Email: " Alice@Example.com ", Password: "correct-password",
+	})
+	if err != nil || user == nil {
+		t.Fatalf("Register: user = %v, error = %v", user, err)
+	}
+	if len(sender.emails) != 1 || sender.emails[0] != "alice@example.com" {
+		t.Errorf("verification sent to %v", sender.emails)
 	}
 }

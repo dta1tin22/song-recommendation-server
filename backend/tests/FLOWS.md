@@ -602,16 +602,21 @@ All three are public. The state cookie is the only credential the callback accep
 - The ID token is verified with Google's published keys: signature, `iss`,
   `aud == GOOGLE_CLIENT_ID`, and `exp`. Failures are `google_failed`.
 - The identity key is the `sub` claim, stored as
-  `oauth_accounts.provider_user_id` with `provider = 'google'`. **Email is never used
-  to match an account.**
+  `oauth_accounts.provider_user_id` with `provider = 'google'`. The email is only consulted
+  the first time a `sub` is seen (below).
 - `email_verified` must be `true`; otherwise the login fails with
   `email_not_verified`.
 - An empty `sub` or `email` is treated as an invalid token.
 - A user who matches an existing `sub` is logged in. `is_active = false` yields
   `account_disabled`.
-- A user whose email belongs to an existing local account is **rejected** with
-  `account_conflict`. There is no auto-linking: the password account never proved it
-  owns that address.
+- When the email already belongs to a local account:
+  - email **verified**, and the address is `@gmail.com` or matches the ID token's `hd`
+    (Google Workspace): the Google identity is linked and the user is signed in;
+  - email verified, any other domain: `account_conflict`;
+  - never verified and never signed in (pending registration): it is deleted and a
+    Google account is created;
+  - never verified but already used: `account_unverified`;
+  - deactivated: `account_disabled`. An account holds at most one Google identity.
 - A genuinely new user is created in one transaction: `users` row
   (`role='user'`, `password_hash NULL`, `email_verified=true`, `is_active=true`)
   plus the `oauth_accounts` row.
@@ -643,7 +648,8 @@ They are different on purpose: the redirect cannot carry a JSON body.
 | User cancelled / provider error | `login?error=google_cancelled` | — |
 | Missing/tampered/expired cookie, state mismatch | `login?error=invalid_state` | — |
 | Google reported the email unverified | `login?error=email_not_verified` | — |
-| Email belongs to a local account | `login?error=account_conflict` | — |
+| Verified account owns the email but cannot be linked | `login?error=account_conflict` | — |
+| Used, unverified account owns the email | `login?error=account_unverified` | — |
 | Matched account is inactive | `login?error=account_disabled` | `403 account_disabled` |
 | Code exchange or ID-token verification failed | `login?error=google_failed` | — |
 | Code unknown, expired or reused | — | `401 invalid_code` |
@@ -688,10 +694,11 @@ A signed-out user asks for a link by email, opens it, and chooses a new password
 1. `POST /api/v1/auth/password/forgot` with `{"email": "..."}`.
 2. The API answers `202` with the same body **whether or not the address is
    registered**. Nothing in the response, status or error code reveals an account.
-3. For an active account with a local password, the API stores the SHA-256 of a new
+3. For an active account, the API stores the SHA-256 of a new
    256-bit token (retiring any earlier unused one) and emails
-   `<FRONTEND_URL>/reset-password?token=<raw>`. Google-only and deactivated
-   accounts get no email.
+   `<FRONTEND_URL>/reset-password?token=<raw>`. A Google account without a
+   password gets it too (the link sets its first one); deactivated accounts get
+   no email.
 4. The SPA route `/reset-password` reads the token, removes it from the address
    bar, and asks for a new password.
 5. `POST /api/v1/auth/password/reset` with `{"token": "...", "new_password": "..."}`
@@ -728,12 +735,18 @@ expire, because `RequireAuth` is stateless.
 
 ## 4a. First Password for a Google Account
 
-1. The login payload's `user.has_password` is `false`. The account menu shows
-   "Change Password" as locked; its dialog asks for an initial password.
-2. The dialog sends `POST /api/v1/auth/password/set` with
+Setting a password is mandatory. Until it is done, the access token is refused
+with `403 password_required` on every protected route except the two password
+routes, and the SPA keeps the user on `/set-password` (they can sign out).
+
+1. The login payload's `user.has_password` is `false`.
+2. `/set-password` sends `POST /api/v1/auth/password/set` with
    `{"new_password": "..."}` and the bearer token.
-3. "Change Password" unlocks, and the account can sign in with Google or with
+3. The SPA refreshes its tokens, and the account can sign in with Google or with
    email/username and password.
+
+No email is sent when a Google account is created or from this page. If the
+sign-in is older than 10 minutes, the page offers signing in with Google again.
 
 | Case | Result |
 | --- | --- |
@@ -743,6 +756,25 @@ expire, because `RequireAuth` is stateless.
 | New password shorter than 8 or longer than 72 bytes | `400 invalid_input` |
 
 ---
+
+## 4g. Email Verification Flow
+
+1. `POST /api/v1/auth/register` creates the account (`email_verified: false`) and mails
+   `FRONTEND_URL/verify-email?token=…` (single-use, 24 hours, only its SHA-256 stored).
+2. `POST /api/v1/auth/login` with the right password answers `403 email_unverified`.
+   A wrong password still answers `401`.
+3. `POST /api/v1/auth/email/verify {token, password}` → `204`. The password is required
+   so that someone registering another person's address cannot have it activated by
+   that person opening the link.
+4. Login works from then on.
+
+- `POST /api/v1/auth/email/resend {username}` always answers `202`.
+- A completed password reset also verifies the email; if it was unverified, the
+  account's API keys are revoked.
+- Registering again with a never-verified, never-used email replaces the pending
+  account. A pending username is released after 24 hours.
+- Accounts created before this rule must verify at their next login (use resend).
+  Sessions they already hold keep working.
 
 ## 4c. Similar Tracks Flow
 
@@ -838,6 +870,7 @@ The body shape is always the same:
 | `account_disabled` | 403 | Account deactivated before the Google code was exchanged |
 | `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, 120 similar-track requests per minute, or the hourly password-reset limits |
 | `unauthorized` | 401 | Missing/invalid JWT or API key |
+| `password_required` | 403 | Protected route called by an account that has not set its first password |
 | `reauthentication_required` | 403 | Setting a first password more than 10 minutes after sign-in |
 | `password_already_set` | 409 | Setting a first password on an account that has one |
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
@@ -868,8 +901,8 @@ The body shape is always the same:
   `identity.WithUserID`, so handlers stay credential-agnostic.
 - Neither middleware re-checks `users.is_active`. If that changes, it is a behaviour
   change for both credential types and must be reflected here and in the contract.
-- Google accounts are matched by the ID token's `sub`, never by email. The email is
-  only used to *reject* a conflict. There is no auto-linking and no email-based
+- Google accounts are matched by the ID token's `sub`. The email links an account only
+  under the rules in 4.4. There is no other email-based
   account takeover path.
 - The Google flow mints tokens in exactly one place: `Service.ExchangeLoginCode`.
   `LoginWithGoogle` returns a user only, and the one-time code store holds a user ID

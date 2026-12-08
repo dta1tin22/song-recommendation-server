@@ -33,8 +33,8 @@ Content-Type: application/json
 }
 
 ###
-# Register (Duplicate Email) -> 409 email_taken
-# Requires the success block above. Username must differ, email must match.
+# Register (Duplicate Email) -> 409 email_taken once the account is verified.
+# Before verification it replaces the pending account and returns 201.
 POST {{baseUrl}}/auth/register
 Content-Type: application/json
 
@@ -46,6 +46,7 @@ Content-Type: application/json
 
 ###
 # Login (Success) -> 200, populates {{token}} and {{refreshToken}}
+# Verify the email first (link in the mail or in the log), else 403 email_unverified.
 # @name login
 POST {{baseUrl}}/auth/login
 Content-Type: application/json

@@ -70,8 +70,9 @@ func NewService(repo Repository, mailer mail.Mailer, frontendURL string, tokenTT
 // cannot be used to discover which emails have accounts. Only a malformed
 // address (ErrInvalidInput) or a storage failure is reported.
 //
-// An email is sent only for an active account that has a local password. A
-// Google-only account has nothing to reset, so it gets no link.
+// An email is sent for every active account, including a Google account without
+// a local password: for it the link sets the first one, since the mailbox proves
+// ownership.
 //
 // The email itself is delivered in the background: its latency (or failure)
 // must not change the response, which would reveal whether the account exists.
@@ -88,7 +89,7 @@ func (s *Service) RequestReset(ctx context.Context, email string) error {
 		}
 		return err
 	}
-	if !user.IsActive || user.PasswordHash == "" {
+	if !user.IsActive {
 		return nil
 	}
 

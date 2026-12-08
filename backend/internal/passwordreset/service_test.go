@@ -219,10 +219,9 @@ func TestRequestResetSendsLinkAndStoresOnlyHash(t *testing.T) {
 func TestRequestResetIsSilentForUnknownAndIneligibleAccounts(t *testing.T) {
 	s, repo, mailer := newTestService(t)
 
-	repo.addUser(&auth.User{ID: 1, Email: "google@example.com", PasswordHash: "", IsActive: true})
 	repo.addUser(&auth.User{ID: 2, Email: "off@example.com", PasswordHash: "x", IsActive: false})
 
-	for _, email := range []string{"nobody@example.com", "google@example.com", "off@example.com"} {
+	for _, email := range []string{"nobody@example.com", "off@example.com"} {
 		if err := s.RequestReset(context.Background(), email); err != nil {
 			t.Errorf("%s: RequestReset returned %v, want nil (no account enumeration)", email, err)
 		}
@@ -234,6 +233,17 @@ func TestRequestResetIsSilentForUnknownAndIneligibleAccounts(t *testing.T) {
 	}
 	if len(repo.tokens) != 0 {
 		t.Errorf("tokens = %d, want none stored", len(repo.tokens))
+	}
+}
+
+func TestRequestResetLetsGoogleAccountSetItsFirstPassword(t *testing.T) {
+	s, repo, mailer := newTestService(t)
+	repo.addUser(&auth.User{ID: 1, Email: "google@example.com", IsActive: true, EmailVerified: true})
+
+	token := tokenFromLink(t, requestLink(t, s, mailer, "google@example.com"))
+
+	if err := s.ResetPassword(context.Background(), token, "a-first-password"); err != nil {
+		t.Fatalf("ResetPassword: %v", err)
 	}
 }
 
@@ -394,3 +404,5 @@ func TestResetPasswordReportsStorageFailure(t *testing.T) {
 		t.Errorf("error = %v, want the storage error, not an invalid-token answer", err)
 	}
 }
+
+func (m *fakeMailer) SendEmailVerification(context.Context, string, string) error { return nil }

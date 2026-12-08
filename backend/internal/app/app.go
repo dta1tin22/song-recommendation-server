@@ -15,6 +15,7 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/emailverify"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
@@ -71,10 +72,19 @@ func Run(cfg *config.Config) {
 	defer stopSweep()
 	go loginCodes.SweepLoop(sweepCtx, time.Minute)
 
-	mailer, err := mail.New(cfg.Mail.Driver, cfg.Mail.APIKey, cfg.Mail.From)
+	mailer, err := mail.New(cfg.Mail.Driver, cfg.Mail.From, mail.GmailCredentials{
+		ClientID:     cfg.Mail.GmailClientID,
+		ClientSecret: cfg.Mail.GmailClientSecret,
+		RefreshToken: cfg.Mail.GmailRefreshToken,
+	})
 	if err != nil {
 		log.Fatalf("Create mailer: %v", err)
 	}
+
+	verifyService := emailverify.NewService(emailverify.NewRepository(dbPool), mailer, cfg.OAuth.FrontendURL)
+	authService.SetVerificationSender(verifyService)
+	verifyHandler := emailverify.NewHandler(verifyService)
+	defer verifyService.Wait()
 
 	resetRepo := passwordreset.NewRepository(dbPool)
 	resetService := passwordreset.NewService(resetRepo, mailer, cfg.OAuth.FrontendURL, cfg.PasswordResetTTL, cfg.BCryptCost)
@@ -83,7 +93,7 @@ func Run(cfg *config.Config) {
 	// finish when the server stops.
 	defer resetService.Wait()
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, catalogHandler, metadataHandler, avatarHandler)
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, verifyHandler, catalogHandler, metadataHandler, avatarHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

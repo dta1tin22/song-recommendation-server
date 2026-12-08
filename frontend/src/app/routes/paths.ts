@@ -12,6 +12,10 @@ export const PATHS = {
   forgotPassword: "/forgot-password",
   // Target of the emailed link: /reset-password?token=...
   resetPassword: "/reset-password",
+  // Target of the emailed link: /verify-email?token=...
+  verifyEmail: "/verify-email",
+  // Where a Google account without a password is held until it sets one.
+  setPassword: "/set-password",
   // Landing point for the API's Google callback: /auth/callback?code=...
   authCallback: "/auth/callback",
 } as const;

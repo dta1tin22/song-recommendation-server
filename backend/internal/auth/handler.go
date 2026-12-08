@@ -285,6 +285,9 @@ func writeAuthError(w http.ResponseWriter, err error) {
 		// Deliberately identical for unknown user, wrong password and inactive account.
 		httpx.WriteError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 
+	case errors.Is(err, ErrEmailUnverified):
+		httpx.WriteError(w, http.StatusForbidden, "email_unverified", "verify your email before logging in")
+
 	case errors.Is(err, ErrAccountLocked):
 		// No attempt count and no unlock time: neither is needed by legitimate
 		// clients and both would help an attacker time the window.

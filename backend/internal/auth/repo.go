@@ -30,14 +30,37 @@ func NewUserRepository(pool *pgxpool.Pool) *PostgresUserRepository {
 
 // CreateUser inserts a new user and populates the columns the database
 // generates (id, created_at, updated_at) back onto the supplied model.
+//
+// In the same transaction it drops never-verified, never-used registrations in
+// the way: any with this email, and any with this username that is older than
+// pendingUsernameTTL. Otherwise anyone could reserve another person's address.
 func (r *PostgresUserRepository) CreateUser(ctx context.Context, user *User) error {
+	const dropPending = `
+		DELETE FROM users
+		WHERE role = 'user'
+		  AND is_active
+		  AND NOT email_verified
+		  AND last_login_at IS NULL
+		  AND password_hash IS NOT NULL
+		  AND (email = $1 OR (username = $2 AND created_at < now() - make_interval(secs => $3)))
+	`
 	const query = `
 		INSERT INTO users (username, email, password_hash, role, is_active)
 		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, created_at, updated_at
 	`
 
-	err := r.pool.QueryRow(ctx, query,
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("create user: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }() // no-op after Commit
+
+	if _, err := tx.Exec(ctx, dropPending, user.Email, user.Username, pendingUsernameTTL.Seconds()); err != nil {
+		return fmt.Errorf("create user: drop pending registrations: %w", err)
+	}
+
+	err = tx.QueryRow(ctx, query,
 		user.Username,
 		user.Email,
 		user.PasswordHash,
@@ -48,6 +71,10 @@ func (r *PostgresUserRepository) CreateUser(ctx context.Context, user *User) err
 		return mapCreateUserError(err)
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("create user: commit: %w", err)
+	}
+
 	return nil
 }
 
@@ -56,7 +83,7 @@ func (r *PostgresUserRepository) CreateUser(ctx context.Context, user *User) err
 // SELECT list from the Scan targets.
 //
 // It is exported because the oauth feature reads users through the same shape;
-// a second hand-written list would drift. password_hash is COALESCEd to '' for
+// a second hand-written list would drift. password_hash is COALESCEd to ” for
 // Google-only users, whose local password is NULL. An empty hash is not a
 // valid bcrypt hash, so it can never match a password.
 const UserColumns = `id, username, email, COALESCE(password_hash, '') AS password_hash, role, is_active,

@@ -22,6 +22,10 @@ var (
 	// an inactive account alike, so the API never reveals which one happened.
 	ErrInvalidCredentials = errors.New("invalid credentials")
 
+	// ErrEmailUnverified is returned by Login only after the password has been
+	// proven, so it reveals nothing to someone who does not know it.
+	ErrEmailUnverified = errors.New("email not verified")
+
 	// ErrInvalidInput is returned when a request fails field validation.
 	ErrInvalidInput = errors.New("invalid input")
 

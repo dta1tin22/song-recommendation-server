@@ -15,7 +15,7 @@ import (
 // called and stay nil.
 func TestSimilarTracksIsPublic(t *testing.T) {
 	catalogHandler := catalog.NewHandler(catalog.NewService(catalog.NewMockRepository()))
-	router := NewRouter(&config.Config{}, nil, nil, nil, nil, catalogHandler, nil, nil)
+	router := NewRouter(&config.Config{}, nil, nil, nil, nil, nil, catalogHandler, nil, nil)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/tracks/similar",
 		strings.NewReader(`{"seed":{"trackId":1}}`))

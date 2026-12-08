@@ -7,6 +7,7 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/emailverify"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
@@ -23,6 +24,7 @@ func NewRouter(
 	apiKeyHandler *apikey.Handler,
 	oauthHandler *oauth.Handler,
 	resetHandler *passwordreset.Handler,
+	verifyHandler *emailverify.Handler,
 	catalogHandler *catalog.Handler,
 	trackHandler *track.Handler,
 	avatarHandler *avatar.Handler,
@@ -51,10 +53,13 @@ func NewRouter(
 			// credential, and both endpoints are rate limited.
 			resetHandler.Routes(r)
 
+			// Public for the same reason: an unverified account has no session.
+			verifyHandler.Routes(r)
+
 			// Session-bound endpoints share the subtree but not the public
 			// credentials: exactly one bearer token opens this group.
 			r.Group(func(r chi.Router) {
-				r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+				r.Use(auth.RequireAuthAllowPasswordless([]byte(cfg.JWTSecret)))
 				authHandler.ProtectedRoutes(r)
 			})
 

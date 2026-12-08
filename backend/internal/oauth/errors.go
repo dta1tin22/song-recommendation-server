@@ -34,8 +34,12 @@ var (
 	ErrEmailNotVerified = errors.New("email not verified")
 
 	// ErrAccountConflict means the Google email already belongs to a local
-	// account. It is never auto-linked.
+	// account that cannot be linked safely.
 	ErrAccountConflict = errors.New("account conflict")
+
+	// ErrAccountUnverified means a used local account owns the email but never
+	// verified it. Its owner must log in and verify first.
+	ErrAccountUnverified = errors.New("account email unverified")
 
 	// ErrAccountDisabled means the matched local account is inactive.
 	ErrAccountDisabled = errors.New("account disabled")

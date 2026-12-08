@@ -76,8 +76,8 @@ func (s *Service) LoginWithGoogle(ctx context.Context, in LoginInput) (*auth.Use
 		return nil, fmt.Errorf("%w: missing sub or email claim", ErrInvalidIDToken)
 	}
 
-	// Identity is the ID token's sub, never the email: the email can change and
-	// a local /register does not prove ownership of it.
+	// Identity is the ID token's sub. The email is only consulted the first time
+	// a sub is seen.
 	user, err := s.repo.GetUserByProvider(ctx, ProviderGoogle, providerUserID)
 	switch {
 	case err == nil:
@@ -88,15 +88,77 @@ func (s *Service) LoginWithGoogle(ctx context.Context, in LoginInput) (*auth.Use
 		return nil, err
 	}
 
-	// A local account already owns this email. Reject instead of linking: the
-	// password account never proved it owns the address.
-	if _, err := s.repo.GetUserByEmail(ctx, email); err == nil {
+	existing, err := s.repo.GetUserByEmail(ctx, email)
+	switch {
+	case errors.Is(err, ErrUserNotFound):
+		return s.createUser(ctx, email, providerUserID)
+	case err != nil:
+		return nil, err
+	case !existing.IsActive:
+		return nil, ErrAccountDisabled
+	case existing.EmailVerified:
+		if !googleOwnsMailbox(email, claims.HostedDomain) {
+			return nil, ErrAccountConflict
+		}
+		return s.linkUser(ctx, existing, email, providerUserID)
+	case isPendingRegistration(existing):
+		// Nobody ever proved or used it, and Google vouches for this visitor.
+		if err := s.repo.DeletePendingUser(ctx, existing.ID); err != nil {
+			if errors.Is(err, ErrUserNotFound) {
+				return nil, ErrAccountUnverified
+			}
+			return nil, err
+		}
+		return s.createUser(ctx, email, providerUserID)
+	default:
+		return nil, ErrAccountUnverified
+	}
+}
+
+// linkUser attaches the Google identity to a local account whose owner already
+// proved the address.
+func (s *Service) linkUser(ctx context.Context, user *auth.User, email, providerUserID string) (*auth.User, error) {
+	err := s.repo.LinkAccount(ctx, &Account{
+		UserID:         user.ID,
+		Provider:       ProviderGoogle,
+		ProviderUserID: providerUserID,
+		Email:          email,
+	})
+	switch {
+	case err == nil:
+		return user, nil
+	case errors.Is(err, ErrProviderAccountConflict), errors.Is(err, ErrUserAccountConflict):
+		// Either a concurrent request linked this sub, or the account already has
+		// a different Google identity.
+		linked, lookupErr := s.repo.GetUserByProvider(ctx, ProviderGoogle, providerUserID)
+		if errors.Is(lookupErr, ErrAccountNotFound) {
+			return nil, ErrAccountConflict
+		}
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		return activeUser(linked)
+	case errors.Is(err, ErrUserNotFound):
 		return nil, ErrAccountConflict
-	} else if !errors.Is(err, ErrUserNotFound) {
+	default:
 		return nil, err
 	}
+}
 
-	return s.createUser(ctx, email, providerUserID)
+// googleOwnsMailbox reports whether Google is the authority for the address: it
+// runs Gmail and Workspace mailboxes. For other domains email_verified only says
+// the address was checked once, which is not enough to open an existing account.
+func googleOwnsMailbox(email, hostedDomain string) bool {
+	_, domain, found := strings.Cut(email, "@")
+	if !found {
+		return false
+	}
+	return domain == "gmail.com" || (hostedDomain != "" && strings.EqualFold(domain, hostedDomain))
+}
+
+// isPendingRegistration reports a sign-up still waiting for verification.
+func isPendingRegistration(user *auth.User) bool {
+	return user.Role == "user" && user.LastLoginAt == nil && user.PasswordHash != ""
 }
 
 // createUser inserts the local user and its Google identity in one
