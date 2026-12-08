@@ -44,19 +44,19 @@ export function TopBar() {
 
   return (
     <header className="fixed top-0 left-0 right-0 z-50 w-full border-b border-border bg-background">
-      <div className="mx-auto flex h-14 max-w-[920px] items-center justify-between px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[920px] items-center justify-between px-3 sm:px-6">
         <div className="flex items-center gap-4">
           <Link
             to={PATHS.home}
             className="flex items-center gap-2 font-mono text-sm font-medium tracking-tight text-foreground transition-colors hover:text-primary"
           >
             <span>DoujinGraph</span>
-            <span className="font-mono text-xs text-muted-foreground">v0.1-beta</span>
+            <span className="hidden font-mono text-xs text-muted-foreground sm:inline">v0.1-beta</span>
           </Link>
         </div>
 
-        <div className="flex items-center gap-4">
-          <nav aria-label="Main" className="flex items-center gap-2 sm:gap-4">
+        <div className="flex items-center gap-1 sm:gap-4">
+          <nav aria-label="Main" className="flex items-center gap-1 sm:gap-4">
             {NAV_ITEMS.map((item) => {
               const isActive = item.to === pathname;
 
@@ -67,6 +67,7 @@ export function TopBar() {
                   variant="ghost"
                   size="sm"
                   className={cn(
+                    "max-sm:px-2",
                     isActive ? "text-primary font-semibold" : "text-muted-foreground",
                   )}
                 >
@@ -171,7 +172,7 @@ export function TopBar() {
               />
             </div>
           ) : status === "anonymous" ? (
-            <Button asChild size="sm">
+            <Button asChild size="sm" className="max-sm:px-2">
               <Link to={PATHS.login}>Log In</Link>
             </Button>
           ) : (

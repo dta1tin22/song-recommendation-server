@@ -109,10 +109,10 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
             {track.genres.slice(0, 5).map((genre) => (
               <div
                 key={`${genre.rank}-${genre.genre}`}
-                className="flex min-w-0 items-center justify-between gap-4 py-2"
+                className="flex min-w-0 items-center justify-between gap-4 py-2 max-sm:py-0"
               >
                 <Link
-                  className="min-w-0 flex-1 break-words text-foreground [overflow-wrap:anywhere] hover:text-primary hover:underline"
+                  className="min-w-0 flex-1 break-words text-foreground max-sm:py-2.5 [overflow-wrap:anywhere] hover:text-primary hover:underline"
                   title={`Show ${genre.genre} tracks`}
                   to={genreSearchPath(genre.genre)}
                 >

@@ -123,7 +123,7 @@ export function LoginForm() {
               Password
             </label>
             <Link
-              className="text-sm font-medium text-primary hover:underline"
+              className="max-sm:-my-2 max-sm:inline-block max-sm:py-2 text-sm font-medium text-primary hover:underline"
               to={PATHS.forgotPassword}
             >
               Forgot password?
@@ -160,7 +160,7 @@ export function LoginForm() {
 
         <div className="flex items-center pt-1">
           <label
-            className="flex cursor-pointer select-none items-center gap-2"
+            className="flex cursor-pointer select-none items-center gap-2 max-sm:py-2"
             htmlFor="remember"
           >
             <input
@@ -186,7 +186,7 @@ export function LoginForm() {
       <div className="mt-6 border-t border-border pt-5 text-center">
         <p className="text-sm text-muted-foreground">
           Don&apos;t have an account?
-          <Link className="ml-1 font-medium text-primary hover:underline" to={PATHS.signup}>
+          <Link className="max-sm:-my-2 max-sm:inline-block max-sm:py-2 ml-1 font-medium text-primary hover:underline" to={PATHS.signup}>
             Sign up
           </Link>
         </p>

@@ -144,7 +144,7 @@ export function SearchBox({ initialQuery, genre, onSearch }: SearchBoxProps) {
 
         <Button type="submit" className="h-[38px] shrink-0 gap-2">
           Search
-          <ArrowRight aria-hidden="true" className="size-4" />
+          <ArrowRight aria-hidden="true" className="hidden size-4 sm:block" />
         </Button>
       </form>
 

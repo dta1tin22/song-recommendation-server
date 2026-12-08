@@ -158,7 +158,7 @@ export function SignupForm() {
       <div className="mt-6 border-t border-border pt-5 text-center">
         <p className="text-sm text-muted-foreground">
           Already have an account?
-          <Link className="ml-1 font-medium text-primary hover:underline" to={PATHS.login}>
+          <Link className="max-sm:-my-2 max-sm:inline-block max-sm:py-2 ml-1 font-medium text-primary hover:underline" to={PATHS.login}>
             Log in
           </Link>
         </p>
