@@ -1,7 +1,8 @@
 import { BadgeCheck } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import { useAuth } from "@/features/auth/auth-context";
+
+import { AvatarEditor } from "./avatar-editor";
 
 /**
  * Account timestamps are displayed in UTC+7 (WIB). `Asia/Jakarta` is used
@@ -40,15 +41,7 @@ export function ProfileSecurityCard() {
 
       <div className="mt-6 flex flex-col gap-6">
         <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
-          <div className="flex flex-col items-center gap-3 md:col-span-3 md:items-start">
-            <div className="relative flex size-20 items-center justify-center rounded-full border border-border bg-muted text-lg font-semibold tracking-wider text-foreground">
-              {initials}
-              <span className="absolute right-0 bottom-0 size-4 rounded-full border-2 border-background bg-primary" />
-            </div>
-            <Button type="button" variant="link" size="sm" className="h-auto p-0">
-              Change Avatar
-            </Button>
-          </div>
+          <AvatarEditor initials={initials} />
 
           <div className="flex flex-col gap-4 md:col-span-9">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

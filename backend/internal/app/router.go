@@ -5,6 +5,7 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
@@ -24,6 +25,7 @@ func NewRouter(
 	resetHandler *passwordreset.Handler,
 	catalogHandler *catalog.Handler,
 	trackHandler *track.Handler,
+	avatarHandler *avatar.Handler,
 ) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(requestLogger)
@@ -67,6 +69,11 @@ func NewRouter(
 		// them without a JWT or API key. The lookup is rate limited.
 		trackHandler.Routes(r)
 		catalogHandler.Routes(r)
+
+		r.Route("/account/avatar", func(r chi.Router) {
+			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+			avatarHandler.Routes(r)
+		})
 
 		r.Route("/api-keys", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))

@@ -299,3 +299,22 @@ Content-Type: application/json
   "username": "testuser",
   "password": "WrongPassword123"
 }
+
+###
+# Own avatar -> 200 image/jpeg, or 404 before the first upload.
+# Paste an access token from a login response.
+GET {{baseUrl}}/account/avatar
+Authorization: Bearer <access token>
+
+###
+# Upload (JPEG or PNG, at most 512x512 and 512 KiB) -> 204
+PUT {{baseUrl}}/account/avatar
+Authorization: Bearer <access token>
+Content-Type: image/jpeg
+
+< ./avatar.jpg
+
+###
+# Remove -> 204
+DELETE {{baseUrl}}/account/avatar
+Authorization: Bearer <access token>

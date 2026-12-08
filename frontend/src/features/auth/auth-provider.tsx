@@ -150,16 +150,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await refreshOnce();
 
     // The user signed out (or in) while the rotation was in flight.
-    if (generation !== sessionGeneration) return false;
+    if (generation !== sessionGeneration) return null;
 
     if (!result) {
       clearStoredUser();
       setState(ANONYMOUS);
-      return false;
+      return null;
     }
 
     setState({ accessToken: result.token, user: readStoredUser(), status: "authenticated" });
-    return true;
+    return result.token;
   }, []);
 
   const value = useMemo<AuthContextValue>(

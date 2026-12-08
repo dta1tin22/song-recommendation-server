@@ -89,6 +89,8 @@ tags:
     description: Registration, login, refresh-token rotation and logout.
   - name: Google OAuth
     description: Browser-based Google sign-in that produces the same session as `/login`.
+  - name: Account
+    description: The signed-in user's avatar.
   - name: API Keys
     description: Create, list and revoke API keys for the authenticated user.
   - name: Tracks
@@ -964,6 +966,115 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/account/avatar:
+    get:
+      tags:
+        - Account
+      summary: Get your avatar
+      description: Returns the caller's own picture. Never cached.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The stored picture.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "No avatar yet (`not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+        - Account
+      summary: Upload or replace your avatar
+      description: The server re-encodes the image as JPEG. At most 20 uploads per hour per user.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        description: The image file itself, at most 512 KiB and 512x512 pixels.
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Saved.
+        '400':
+          description: "Not a readable JPEG or PNG, or over 512x512 pixels (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: "Body over 512 KiB (`payload_too_large`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "Upload limit exceeded (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+        - Account
+      summary: Remove your avatar
+      description: Succeeds when there is no avatar.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
           content:
             application/json:
               schema:

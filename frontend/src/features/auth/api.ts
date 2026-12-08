@@ -24,7 +24,7 @@ type ErrorEnvelope = {
   error?: { code?: string; message?: string };
 };
 
-async function toApiError(response: Response): Promise<ApiError> {
+export async function toApiError(response: Response): Promise<ApiError> {
   let code = "internal_error";
   let message = "request failed";
 

@@ -5,6 +5,7 @@ import { DropdownMenu } from "radix-ui";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
+import { useAvatar } from "@/features/account/avatar-context";
 import { ChangePasswordDialog } from "@/features/account/components/change-password-dialog";
 import { useAuth } from "@/features/auth/auth-context";
 import { cn } from "@/lib/utils";
@@ -28,6 +29,7 @@ const ACCOUNT_LINKS = [
 
 export function TopBar() {
   const { status, user, signOut } = useAuth();
+  const { url: avatarUrl } = useAvatar();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [isPasswordDialogOpen, setIsPasswordDialogOpen] = useState(false);
@@ -89,7 +91,11 @@ export function TopBar() {
                     aria-label="Account menu"
                     title={user?.email}
                   >
-                    <UserRound aria-hidden="true" className="size-4" />
+                    {avatarUrl ? (
+                      <img src={avatarUrl} alt="" className="size-7 rounded-full object-cover" />
+                    ) : (
+                      <UserRound aria-hidden="true" className="size-4" />
+                    )}
                   </Button>
                 </DropdownMenu.Trigger>
 

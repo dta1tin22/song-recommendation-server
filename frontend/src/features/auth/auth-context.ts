@@ -15,8 +15,8 @@ export type AuthContextValue = AuthState & {
   signIn: (result: LoginResult) => void;
   /** Revoke the server session, then clear local state. Never throws. */
   signOut: () => Promise<void>;
-  /** Rotate the refresh token. Returns whether a session still exists. */
-  refresh: () => Promise<boolean>;
+  /** Rotate the refresh token. Returns the new access token, or null when the session is gone. */
+  refresh: () => Promise<string | null>;
 };
 
 export const ANONYMOUS: AuthState = { accessToken: null, user: null, status: "anonymous" };

@@ -13,6 +13,7 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
@@ -51,6 +52,8 @@ func Run(cfg *config.Config) {
 	metadataService := track.NewService(metadataRepo)
 	metadataHandler := track.NewHandler(metadataService)
 
+	avatarHandler := avatar.NewHandler(avatar.NewService(avatar.NewRepository(dbPool)))
+
 	oauthRepo := oauth.NewRepository(dbPool)
 	googleProvider := oauth.NewGoogleProvider(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.RedirectURL)
 	loginCodes := oauth.NewMemoryLoginCodeStore(oauth.LoginCodeTTL)
@@ -80,7 +83,7 @@ func Run(cfg *config.Config) {
 	// finish when the server stops.
 	defer resetService.Wait()
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, catalogHandler, metadataHandler)
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, catalogHandler, metadataHandler, avatarHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

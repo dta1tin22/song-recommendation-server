@@ -784,6 +784,23 @@ least 0.1 (latest model version), so one track is usually in several genres.
 
 ---
 
+## 4f. Avatar Flow
+
+`/api/v1/account/avatar` needs a JWT and only ever acts on the caller's own
+picture. `PUT` takes the image file as the whole body; the server stores its own
+JPEG re-encoding of it.
+
+| Situation | Response |
+| --- | --- |
+| `GET` with / without an avatar | `200 image/jpeg` / `404 not_found` |
+| `PUT` JPEG or PNG up to 512x512 | `204` |
+| `PUT` anything else, or more pixels | `400 invalid_input` |
+| `PUT` over 512 KiB | `413 payload_too_large` |
+| 21st `PUT` within an hour | `429 too_many_requests` |
+| `DELETE`, with or without an avatar | `204` |
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:
