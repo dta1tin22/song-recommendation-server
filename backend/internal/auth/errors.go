@@ -35,6 +35,14 @@ var (
 	// error so the endpoint cannot be used to probe token validity.
 	ErrInvalidRefreshToken = errors.New("invalid refresh token")
 
+	// ErrPasswordAlreadySet is returned when a first-time password is requested
+	// for an account that already has one. Changing it needs the current password.
+	ErrPasswordAlreadySet = errors.New("password already set")
+
+	// ErrReauthenticationRequired is returned when a first-time password is
+	// requested too long after the account's last sign-in.
+	ErrReauthenticationRequired = errors.New("reauthentication required")
+
 	// ErrInvalidAccessToken is returned for every reason an access token cannot be
 	// trusted: malformed, wrong algorithm, bad signature, wrong issuer, expired,
 	// or a subject that is not a positive user ID. Collapsing those causes into one

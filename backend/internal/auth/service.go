@@ -27,6 +27,11 @@ const (
 	minPasswordLen = 8
 	maxPasswordLen = 72 // bcrypt only considers the first 72 bytes; reject, never truncate
 
+	// setPasswordMaxLoginAge is how long after signing in a passwordless account
+	// may choose its first password. There is no current password to prove
+	// ownership, so a recent sign-in stands in for it.
+	setPasswordMaxLoginAge = 10 * time.Minute
+
 	// refresh_tokens.user_agent and .ip_address column widths. Longer values are
 	// truncated instead of failing the insert: the audit columns are informative,
 	// never authoritative.
@@ -386,6 +391,54 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, in ChangePas
 	}
 
 	return s.repo.UpdatePassword(ctx, user.ID, string(hash))
+}
+
+// SetPassword gives an account without a local password (Google-only) its first
+// one. A passwordless account can only sign in through Google, so last_login_at
+// is the time of its latest Google sign-in; token refreshes do not move it.
+//
+// Like ChangePassword it leaves refresh tokens alone.
+func (s *Service) SetPassword(ctx context.Context, userID int64, newPassword string) error {
+	user, err := s.repo.GetUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return ErrInvalidCredentials
+		}
+		return err
+	}
+	if !user.IsActive {
+		return ErrInvalidCredentials
+	}
+	if user.PasswordHash != "" {
+		return ErrPasswordAlreadySet
+	}
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.bcryptCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+
+	written, err := s.repo.SetInitialPassword(ctx, user.ID, string(hash), setPasswordMaxLoginAge)
+	if err != nil {
+		return err
+	}
+	if written {
+		return nil
+	}
+
+	// Nothing was written: either another request set a password first, or the
+	// sign-in is too old.
+	current, err := s.repo.GetUserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if current.PasswordHash != "" {
+		return ErrPasswordAlreadySet
+	}
+	return ErrReauthenticationRequired
 }
 
 // issueRefreshToken creates a session row and returns the raw token for the

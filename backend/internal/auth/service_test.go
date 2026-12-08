@@ -32,6 +32,10 @@ var testPassword = "correct horse battery"
 // state records the call so tests can assert on policy (threshold, duration,
 // reset ordering) rather than on database effects.
 type fakeUserRepository struct {
+	// recentLogin and setPasswordMaxAge drive SetInitialPassword.
+	recentLogin       bool
+	setPasswordMaxAge time.Duration
+
 	user *auth.User
 
 	getUserByIDErr   error
@@ -85,6 +89,15 @@ func (f *fakeUserRepository) RecordFailedLogin(_ context.Context, _ int64, maxAt
 func (f *fakeUserRepository) RecordSuccessfulLogin(context.Context, int64) error {
 	f.successCalls++
 	return f.recordSuccessErr
+}
+
+func (f *fakeUserRepository) SetInitialPassword(_ context.Context, _ int64, passwordHash string, maxLoginAge time.Duration) (bool, error) {
+	f.setPasswordMaxAge = maxLoginAge
+	if !f.recentLogin || f.user.PasswordHash != "" {
+		return false, nil
+	}
+	f.user.PasswordHash = passwordHash
+	return true, nil
 }
 
 func (f *fakeUserRepository) UpdatePassword(_ context.Context, userID int64, passwordHash string) error {
@@ -823,6 +836,64 @@ func TestLoginLockedTimingMatchesWrongPassword(t *testing.T) {
 		t.Fatalf("locked path is suspiciously faster than a wrong password (locked %v vs wrong %v): "+
 			"the bcrypt comparison is probably being skipped, which leaks lock state by timing",
 			lockedBest, wrongPasswordBest)
+	}
+}
+
+// --- set first password ---------------------------------------------------
+
+// newGoogleUser is an account without a local password.
+func newGoogleUser(t *testing.T) *auth.User {
+	t.Helper()
+	user := newUser(t, testPassword)
+	user.PasswordHash = ""
+	return user
+}
+
+func TestSetPasswordStoresFirstHash(t *testing.T) {
+	users := &fakeUserRepository{user: newGoogleUser(t), recentLogin: true}
+	svc := newService(users, newFakeRefreshRepository())
+
+	if err := svc.SetPassword(context.Background(), 42, "a brand new password"); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users.user.PasswordHash), []byte("a brand new password")); err != nil {
+		t.Fatalf("stored hash does not verify the new password: %v", err)
+	}
+	if users.setPasswordMaxAge != 10*time.Minute {
+		t.Fatalf("max login age = %v, want 10m", users.setPasswordMaxAge)
+	}
+}
+
+func TestSetPasswordRefusals(t *testing.T) {
+	inactive := newGoogleUser(t)
+	inactive.IsActive = false
+
+	tests := []struct {
+		name     string
+		user     *auth.User
+		recent   bool
+		password string
+		want     error
+	}{
+		{"already has a password", newUser(t, testPassword), true, "another password", auth.ErrPasswordAlreadySet},
+		{"sign-in too old", newGoogleUser(t), false, "another password", auth.ErrReauthenticationRequired},
+		{"weak password", newGoogleUser(t), true, "short", auth.ErrInvalidInput},
+		{"inactive account", inactive, true, "another password", auth.ErrInvalidCredentials},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := tt.user.PasswordHash
+			users := &fakeUserRepository{user: tt.user, recentLogin: tt.recent}
+			svc := newService(users, newFakeRefreshRepository())
+
+			if err := svc.SetPassword(context.Background(), 42, tt.password); !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
+			}
+			if users.user.PasswordHash != before {
+				t.Fatal("password hash changed on a refused request")
+			}
+		})
 	}
 }
 

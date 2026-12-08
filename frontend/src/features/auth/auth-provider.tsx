@@ -162,9 +162,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return result.token;
   }, []);
 
+  const markPasswordSet = useCallback(() => {
+    setState((current) => {
+      if (!current.user) return current;
+
+      const user = { ...current.user, has_password: true };
+      writeStoredUser(user);
+      return { ...current, user };
+    });
+  }, []);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ ...state, signIn, signOut, refresh }),
-    [state, signIn, signOut, refresh],
+    () => ({ ...state, signIn, signOut, refresh, markPasswordSet }),
+    [state, signIn, signOut, refresh, markPasswordSet],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

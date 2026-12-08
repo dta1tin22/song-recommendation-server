@@ -105,7 +105,8 @@ func (r *PostgresRepository) GetUserByID(ctx context.Context, id int64) (*auth.U
 //
 // The users INSERT lives here rather than in auth because the transaction spans
 // both tables; it must stay in sync with auth's userColumns/scanUser shape.
-// password_hash is explicitly NULL: Google users never have a local password.
+// password_hash is explicitly NULL: a new Google user has no local password
+// until they choose one through auth.Service.SetPassword.
 func (r *PostgresRepository) CreateUserWithAccount(ctx context.Context, user *auth.User, account *Account) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {

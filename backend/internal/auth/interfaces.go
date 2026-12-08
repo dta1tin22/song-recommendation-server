@@ -27,6 +27,11 @@ type UserRepository interface {
 	// UpdatePassword replaces the stored hash and clears the throttle state.
 	// It returns ErrUserNotFound when the row no longer exists.
 	UpdatePassword(ctx context.Context, userID int64, passwordHash string) error
+
+	// SetInitialPassword stores a hash only when the account is active, has no
+	// password yet and last signed in within maxLoginAge, and clears the
+	// throttle state. It reports whether the row was written.
+	SetInitialPassword(ctx context.Context, userID int64, passwordHash string, maxLoginAge time.Duration) (bool, error)
 }
 
 // RefreshTokenRepository is the persistence contract for refresh-token sessions.

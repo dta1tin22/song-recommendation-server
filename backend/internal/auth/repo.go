@@ -197,6 +197,31 @@ func (r *PostgresUserRepository) UpdatePassword(ctx context.Context, userID int6
 	return nil
 }
 
+// SetInitialPassword gives a passwordless account its first password. All
+// conditions live in the WHERE clause, so a concurrent request cannot overwrite
+// a password, and PostgreSQL's clock judges the age of the sign-in (the same
+// clock that stamped last_login_at).
+func (r *PostgresUserRepository) SetInitialPassword(ctx context.Context, userID int64, passwordHash string, maxLoginAge time.Duration) (bool, error) {
+	const query = `
+		UPDATE users
+		SET password_hash = $2,
+		    failed_logins = 0,
+		    locked_until  = NULL,
+		    updated_at    = now()
+		WHERE id = $1
+		  AND is_active
+		  AND password_hash IS NULL
+		  AND last_login_at > now() - make_interval(secs => $3)
+	`
+
+	tag, err := r.pool.Exec(ctx, query, userID, passwordHash, maxLoginAge.Seconds())
+	if err != nil {
+		return false, fmt.Errorf("set initial password: %w", err)
+	}
+
+	return tag.RowsAffected() == 1, nil
+}
+
 // ScanUser scans one row selected in UserColumns order, translating pgx's
 // no-rows sentinel into ErrUserNotFound for every read path. It is exported so
 // the oauth feature can read users without duplicating the column contract.

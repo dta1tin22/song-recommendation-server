@@ -1,4 +1,4 @@
-import { Code, History, KeyRound, LogOut, UserRound } from "lucide-react";
+import { Code, History, KeyRound, Lock, LogOut, UserRound } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { DropdownMenu } from "radix-ui";
@@ -132,6 +132,12 @@ export function TopBar() {
                         className="size-4 text-muted-foreground"
                       />
                       Change Password
+                      {user?.has_password === false ? (
+                        <span className="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
+                          <Lock aria-hidden="true" className="size-3" />
+                          Locked
+                        </span>
+                      ) : null}
                     </DropdownMenu.Item>
 
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />

@@ -726,6 +726,24 @@ expire, because `RequireAuth` is stateless.
 
 ---
 
+## 4a. First Password for a Google Account
+
+1. The login payload's `user.has_password` is `false`. The account menu shows
+   "Change Password" as locked; its dialog asks for an initial password.
+2. The dialog sends `POST /api/v1/auth/password/set` with
+   `{"new_password": "..."}` and the bearer token.
+3. "Change Password" unlocks, and the account can sign in with Google or with
+   email/username and password.
+
+| Case | Result |
+| --- | --- |
+| Success | `204`; existing sessions stay signed in |
+| Last sign-in older than 10 minutes (a token refresh does not count) | `403 reauthentication_required` |
+| Account already has a password | `409 password_already_set`; nothing is overwritten |
+| New password shorter than 8 or longer than 72 bytes | `400 invalid_input` |
+
+---
+
 ## 4c. Similar Tracks Flow
 
 `POST /api/v1/tracks/similar` is public: no JWT and no API key.
@@ -820,6 +838,8 @@ The body shape is always the same:
 | `account_disabled` | 403 | Account deactivated before the Google code was exchanged |
 | `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, 120 similar-track requests per minute, or the hourly password-reset limits |
 | `unauthorized` | 401 | Missing/invalid JWT or API key |
+| `reauthentication_required` | 403 | Setting a first password more than 10 minutes after sign-in |
+| `password_already_set` | 409 | Setting a first password on an account that has one |
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
 | `not_found` | 404 | Unknown route, or unknown/foreign/revoked key |
 | `method_not_allowed` | 405 | Route exists, method does not |

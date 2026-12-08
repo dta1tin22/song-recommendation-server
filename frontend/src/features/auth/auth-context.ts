@@ -17,6 +17,8 @@ export type AuthContextValue = AuthState & {
   signOut: () => Promise<void>;
   /** Rotate the refresh token. Returns the new access token, or null when the session is gone. */
   refresh: () => Promise<string | null>;
+  /** Record that the signed-in account now has a password. */
+  markPasswordSet: () => void;
 };
 
 export const ANONYMOUS: AuthState = { accessToken: null, user: null, status: "anonymous" };

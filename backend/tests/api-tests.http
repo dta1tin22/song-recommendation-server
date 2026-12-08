@@ -318,3 +318,12 @@ Content-Type: image/jpeg
 # Remove -> 204
 DELETE {{baseUrl}}/account/avatar
 Authorization: Bearer <access token>
+
+### Set the first password (Google-only account, within 10 minutes of sign-in)
+# Paste the access token returned by the Google exchange.
+@googleToken = paste-access-token
+POST {{baseUrl}}/auth/password/set
+Authorization: Bearer {{googleToken}}
+Content-Type: application/json
+
+{"new_password": "a-long-new-password"}

@@ -35,6 +35,7 @@ func (h *Handler) Routes(r chi.Router) {
 // missing identity as a wiring bug and answers 401 rather than trusting it.
 func (h *Handler) ProtectedRoutes(r chi.Router) {
 	r.Post("/password", h.ChangePassword)
+	r.Post("/password/set", h.SetPassword)
 }
 
 type registerRequest struct {
@@ -61,6 +62,10 @@ type changePasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 
+type setPasswordRequest struct {
+	NewPassword string `json:"new_password"`
+}
+
 // UserResponse is an explicit view of a user. Building a dedicated struct (rather
 // than serializing User) guarantees a new database column can never leak.
 //
@@ -74,6 +79,9 @@ type UserResponse struct {
 	IsActive      bool      `json:"is_active"`
 	EmailVerified bool      `json:"email_verified"`
 	CreatedAt     time.Time `json:"created_at"`
+	// HasPassword is false for a Google-only account, so the client can lock
+	// password changes until a first password is set.
+	HasPassword bool `json:"has_password"`
 }
 
 // LoginResponse is the payload /login returns and every other sign-in method
@@ -106,6 +114,7 @@ func NewUserResponse(user *User) UserResponse {
 		IsActive:      user.IsActive,
 		EmailVerified: user.EmailVerified,
 		CreatedAt:     user.CreatedAt,
+		HasPassword:   user.PasswordHash != "",
 	}
 }
 
@@ -233,6 +242,29 @@ func (h *Handler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusNoContent, nil)
 }
 
+// SetPassword handles POST /password/set: the first password of a Google-only
+// account. No current password exists, so the service requires a recent sign-in.
+func (h *Handler) SetPassword(w http.ResponseWriter, r *http.Request) {
+	userID, ok := identity.UserIDFromContext(r.Context())
+	if !ok {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+
+	var req setPasswordRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		httpx.WriteDecodeError(w, err)
+		return
+	}
+
+	if err := h.svc.SetPassword(r.Context(), userID, req.NewPassword); err != nil {
+		writeAuthError(w, err)
+		return
+	}
+
+	httpx.WriteJSON(w, http.StatusNoContent, nil)
+}
+
 // clientIP extracts the peer address for the refresh-token audit column. It
 // delegates to httpx so every feature records the same value the same way, and
 // so the "never trust proxy headers" rule has one definition.
@@ -267,6 +299,12 @@ func writeAuthError(w http.ResponseWriter, err error) {
 
 	case errors.Is(err, ErrEmailTaken):
 		httpx.WriteError(w, http.StatusConflict, "email_taken", "email is already registered")
+
+	case errors.Is(err, ErrPasswordAlreadySet):
+		httpx.WriteError(w, http.StatusConflict, "password_already_set", "this account already has a password")
+
+	case errors.Is(err, ErrReauthenticationRequired):
+		httpx.WriteError(w, http.StatusForbidden, "reauthentication_required", "sign in again to set a password")
 
 	default:
 		log.Printf("handler: unexpected auth error: %v", err)

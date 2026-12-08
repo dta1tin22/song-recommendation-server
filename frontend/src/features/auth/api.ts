@@ -187,3 +187,11 @@ export async function changePassword(
     accessToken,
   );
 }
+
+/**
+ * Sets the first password of a Google account. The server accepts this only
+ * shortly after sign-in (`reauthentication_required` otherwise).
+ */
+export async function setPassword(accessToken: string, newPassword: string): Promise<void> {
+  await postWithAuth("/auth/password/set", { new_password: newPassword }, accessToken);
+}

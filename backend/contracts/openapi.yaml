@@ -559,6 +559,67 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/auth/password/set:
+    post:
+      tags:
+        - Auth
+      summary: Set the first password of a Google-only account
+      operationId: setPassword
+      description: |
+        For an account with `has_password: false`. There is no current password
+        to check, so the account must have signed in within the last 10 minutes;
+        refreshing a token does not count. An existing password is never
+        overwritten. No tokens are minted or revoked.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - new_password
+              properties:
+                new_password:
+                  type: string
+                  format: password
+                  description: 8 to 72 bytes.
+      responses:
+        '204':
+          description: The password was set. No body is sent.
+        '400':
+          description: `invalid_body` or `invalid_input`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: `unauthorized`, or `invalid_credentials` for a deleted or inactive account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The last sign-in is too old (`reauthentication_required`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The account already has a password (`password_already_set`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/auth/password/forgot:
     post:
       tags:
@@ -2055,6 +2116,7 @@ components:
         - is_active
         - email_verified
         - created_at
+        - has_password
       properties:
         id:
           type: integer
@@ -2090,6 +2152,10 @@ components:
           format: date-time
           readOnly: true
           example: '2026-11-17T04:02:23.017285+07:00'
+        has_password:
+          type: boolean
+          description: '`false` for a Google account, which has no local password.'
+          example: true
 
     CreateAPIKeyRequest:
       type: object
