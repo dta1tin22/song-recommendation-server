@@ -45,6 +45,7 @@ export interface SimilarTrack {
   id: string;
   title: string;
   artistDisplay: string;
+  score: number;
 }
 
 export interface SimilarTracksResponse {
