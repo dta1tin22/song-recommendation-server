@@ -1,4 +1,4 @@
-import { Code, History, KeyRound, Lock, LogOut, UserRound } from "lucide-react";
+import { Code, Heart, History, KeyRound, Lock, LogOut, UserRound } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { DropdownMenu } from "radix-ui";
@@ -118,6 +118,14 @@ export function TopBar() {
                         className="size-4 text-muted-foreground"
                       />
                       Profile
+                    </DropdownMenu.Item>
+
+                    <DropdownMenu.Item
+                      className={MENU_ITEM_CLASS}
+                      onSelect={() => navigate(PATHS.favorites)}
+                    >
+                      <Heart aria-hidden="true" className="size-4 text-muted-foreground" />
+                      Favorites
                     </DropdownMenu.Item>
 
                     <DropdownMenu.Item

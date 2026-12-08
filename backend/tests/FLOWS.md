@@ -851,6 +851,38 @@ JPEG re-encoding of it.
 
 ---
 
+## 4h. Favorites Flow
+
+`/api/v1/favorites` needs a JWT and only ever acts on the caller's own list.
+Apply migration `000012` first.
+
+| Situation | Response |
+| --- | --- |
+| `PUT /{trackId}`, new or already marked | `204` |
+| `PUT` a track that does not exist | `404 not_found` |
+| `PUT` a new track when 500 are marked | `409 favorite_limit_reached` |
+| `DELETE /{trackId}`, marked or not | `204` |
+| `GET /?limit=&offset=` | `200`, newest first, `hasMore` |
+| `GET /ids` | `200`, every marked id |
+| 121st change within a minute | `429 too_many_requests` |
+| `GET /recommendations` with no usable favorite | `200`, empty list |
+| 21st recommendation request within a minute | `429 too_many_requests` |
+
+Recommendations:
+
+1. Up to 10 of the newest 20 favorites that have an embedding become seeds.
+2. Each seed contributes its 50 most similar tracks.
+3. Favorites, and rows showing the same title and artist as one, are dropped. Rows
+   with equal title and artist are merged.
+4. A track scores `1 / (60 + position)` for every list it appears in.
+5. The result takes three tracks by score, then one from a reserved queue holding
+   every seed's first match and then every seed's second, so a style with few
+   favorites is not pushed out. With `limit=50` every seed's first match is included.
+6. `because` is the seed in whose list the track stood highest, and
+   `matchConfidence` is the similarity to that seed.
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:
@@ -876,6 +908,7 @@ The body shape is always the same:
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
 | `not_found` | 404 | Unknown route, or unknown/foreign/revoked key |
 | `method_not_allowed` | 405 | Route exists, method does not |
+| `favorite_limit_reached` | 409 | Marking a new track when 500 are marked |
 | `username_taken` | 409 | Registration conflict |
 | `email_taken` | 409 | Registration conflict |
 | `payload_too_large` | 413 | Body over the size limit |

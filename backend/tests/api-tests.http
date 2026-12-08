@@ -328,3 +328,28 @@ Authorization: Bearer {{googleToken}}
 Content-Type: application/json
 
 {"new_password": "a-long-new-password"}
+
+
+###
+# Favorites (migration 000012). Paste an access token from a login response.
+# Mark a track -> 204, or 404 for an unknown id.
+PUT {{baseUrl}}/favorites/1
+Authorization: Bearer <access token>
+
+###
+# Newest first -> 200 {"tracks":[...],"hasMore":false}
+GET {{baseUrl}}/favorites?limit=20
+Authorization: Bearer <access token>
+
+###
+GET {{baseUrl}}/favorites/ids
+Authorization: Bearer <access token>
+
+###
+GET {{baseUrl}}/favorites/recommendations?limit=50
+Authorization: Bearer <access token>
+
+###
+# Remove -> 204
+DELETE {{baseUrl}}/favorites/1
+Authorization: Bearer <access token>

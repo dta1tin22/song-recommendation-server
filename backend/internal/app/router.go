@@ -8,6 +8,7 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/emailverify"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/favorite"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
@@ -28,6 +29,7 @@ func NewRouter(
 	catalogHandler *catalog.Handler,
 	trackHandler *track.Handler,
 	avatarHandler *avatar.Handler,
+	favoriteHandler *favorite.Handler,
 ) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(requestLogger)
@@ -78,6 +80,11 @@ func NewRouter(
 		r.Route("/account/avatar", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
 			avatarHandler.Routes(r)
+		})
+
+		r.Route("/favorites", func(r chi.Router) {
+			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+			favoriteHandler.Routes(r)
 		})
 
 		r.Route("/api-keys", func(r chi.Router) {

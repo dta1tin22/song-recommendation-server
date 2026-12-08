@@ -12,6 +12,7 @@ import {
   SignupPage,
   VerifyEmailPage,
 } from "@/features/auth";
+import { FavoritesPage } from "@/features/favorites";
 import { GenresPage, SearchPage } from "@/features/search";
 import { RandomTrackPage, TrackPage } from "@/features/track";
 
@@ -39,6 +40,7 @@ export function AppRouter() {
         <Route path={PATHS.genres} element={<GenresPage />} />
         <Route element={<RequireAuth />}>
           <Route path={PATHS.account} element={<AccountPage />} />
+          <Route path={PATHS.favorites} element={<FavoritesPage />} />
         </Route>
         <Route path={PATHS.track} element={<TrackPage />} />
         <Route path={PATHS.random} element={<RandomTrackPage />} />

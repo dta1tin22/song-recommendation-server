@@ -16,6 +16,7 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/emailverify"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/favorite"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
@@ -55,6 +56,9 @@ func Run(cfg *config.Config) {
 
 	avatarHandler := avatar.NewHandler(avatar.NewService(avatar.NewRepository(dbPool)))
 
+	favoriteService := favorite.NewService(favorite.NewRepository(dbPool), similarFinder{catalog: catalogService})
+	favoriteHandler := favorite.NewHandler(favoriteService)
+
 	oauthRepo := oauth.NewRepository(dbPool)
 	googleProvider := oauth.NewGoogleProvider(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.RedirectURL)
 	loginCodes := oauth.NewMemoryLoginCodeStore(oauth.LoginCodeTTL)
@@ -93,7 +97,7 @@ func Run(cfg *config.Config) {
 	// finish when the server stops.
 	defer resetService.Wait()
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, verifyHandler, catalogHandler, metadataHandler, avatarHandler)
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, verifyHandler, catalogHandler, metadataHandler, avatarHandler, favoriteHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

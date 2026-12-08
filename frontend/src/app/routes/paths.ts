@@ -9,6 +9,8 @@ export const PATHS = {
   // Redirects to a random track.
   random: "/random",
   account: "/account",
+  // ?tab=for-you shows the recommendations.
+  favorites: "/favorites",
   forgotPassword: "/forgot-password",
   // Target of the emailed link: /reset-password?token=...
   resetPassword: "/reset-password",
