@@ -1,150 +1,202 @@
-v# Backend File & Symbol Reference
+# Backend File & Symbol Reference
 
-Go module: `github.com/dta1tin22/song-recommendation-server/backend` (`go 1.27.4`).
+Go module: `github.com/dta1tin22/song-recommendation-server/backend`, Go `1.27.4`.
 
-Every feature package separates transport (**`handler`**), domain policy (**`service`**), persistence contracts (**`interfaces`**), PostgreSQL implementations (**`repo`**), domain models/DTOs (**`model`**, **`dto`**), and sentinel errors (**`errors`**).
+**Dependencies:**
+- HTTP and database: `go-chi/chi/v5`, `jackc/pgx/v5` (+ `pgxpool`), `pgvector/pgvector-go`.
+- Auth: `golang-jwt/jwt/v5`, `golang.org/x/crypto/bcrypt`, `golang.org/x/oauth2`, `coreos/go-oidc/v3`. The UUIDv4 `jti` is generated in-house, without a UUID library.
+- Other: `golang.org/x/text` (NFKC and case folding), `joho/godotenv`.
+
+Each feature package follows `Handler → Service → Repository` and keeps its own sentinel errors. Do not create `internal/handler`, `internal/service` or `internal/repository` folders.
+
+## Tooling
+
+| File | Contents |
+| --- | --- |
+| `Makefile` | `help`, `dev`, `run`, `build` (→ `bin/api`), `test`, `vet`, `fmt`, `docker-build`, `docker-run`, `docker-stop`, `clean` |
+| `Dockerfile` | Build stage `golang:1.27-alpine` with `CGO_ENABLED=0 -trimpath -ldflags "-s -w"`. Runtime stage `alpine:3.24`, non-root user `app` (uid 10001), `ENTRYPOINT /api`. |
+| `.env.example` | Every configuration variable (see [architecture.md §5](./architecture.md#5-configuration-internalplatformconfig)) |
+| `contracts/openapi.yaml` | OpenAPI 3.0.3 wire contract. It is missing `POST /auth/password`. |
+| `tests/FLOWS.md` | Observable behaviour for every flow, plus an error reference and the invariants |
+| `tests/api-tests.http` | VS Code REST Client collection. Run the blocks top to bottom: later requests reuse variables from earlier responses. |
+| `tests/db.md` | `psql` cheat sheet |
+| `migrations/` | `000001`–`000012` up/down SQL, with two files numbered `000006` (see [database-schema.md](./database-schema.md)) |
 
 ---
 
 ## 1. Entrypoint & Composition Root
 
-| File | Key Symbols | Responsibility |
+| File | Symbols | Responsibility |
 | --- | --- | --- |
-| `cmd/api/main.go` | `main()` | Calls `config.LoadConfig()` and `app.Run(cfg)`. |
-| `internal/app/app.go` | `Run(cfg *config.Config)` | Configures timezone (`Asia/Jakarta`), opens `pgxpool`, instantiates repositories/services/handlers, starts `loginCodes.SweepLoop`, runs `http.Server`, handles `SIGINT`/`SIGTERM` shutdown and `resetService.Wait()`. |
-| `internal/app/router.go` | `NewRouter(...) *chi.Mux` | Mounts `requestLogger`, `chimiddleware.Recoverer`, JSON `404`/`405` handlers, `GET /health`, and `/api/v1` subtrees with per-group `auth.RequireAuth` middleware. |
-| `internal/app/logging.go` | `requestLogger`, `pathOnlyLogFormatter`, `pathOnlyLogEntry` | Logs `method`, `URL.Path`, `status`, `bytes`, `elapsed` without query strings so OAuth `?code=`/`?state=` never leak to logs. |
+| `cmd/api/main.go` | `main` | `config.LoadConfig()` then `app.Run(cfg)` |
+| `internal/app/app.go` | `Run` | Sets the timezone, opens the pool, wires every repository, service and handler, starts the login-code sweeper, runs `http.Server` and handles graceful shutdown. Also `defer verifyService.Wait()` and `defer resetService.Wait()`. |
+| `internal/app/router.go` | `NewRouter` | Global `requestLogger` → `Recoverer`, JSON 404/405 handlers, `/health`, and the `/api/v1` subtrees with per-group `RequireAuth` / `RequireAuthAllowPasswordless` |
+| `internal/app/similar_finder.go` | `similarFinder` (`Similar`) | Adapts `catalog.Service.SimilarTracks` to `favorite.SimilarFinder`; maps `catalog.ErrTrackNotFound` → `favorite.ErrNoVector` |
+| `internal/app/logging.go` | `requestLogger`, `pathOnlyLogFormatter` (`NewLogEntry`), `pathOnlyLogEntry` (`Write`, `Panic`) | Logs the path only |
 
 ---
 
 ## 2. Platform Packages (`internal/platform/`)
 
-| Package / File | Key Symbols | Responsibility |
+These are leaf packages and must never import a feature package.
+
+| Package / file | Symbols | Responsibility |
 | --- | --- | --- |
-| `config/config.go` | `Config`, `MailConfig`, `GoogleConfig`, `OAuthConfig`, `MailDriverLog`, `MailDriverHTTP`, `LoadConfig()` | Loads `.env` (`godotenv`) and validates all environment variables fail-fast. |
-| `httpx/request.go` | `DecodeJSON(w, r, dst)`, `WriteDecodeError(w, err)` | 1 MiB body limit, `DisallowUnknownFields`, single JSON object check, client-safe error mapping (`400`/`413`). |
-| `httpx/response.go` | `WriteJSON(w, status, payload)`, `WriteError(w, status, code, message)` | Writes JSON responses and shared `{"error":{"code","message"}}` envelopes. |
-| `httpx/clientip.go` | `ClientIP(r *http.Request) string` | Extracts peer IP from `r.RemoteAddr` via `net.SplitHostPort`, ignoring proxy headers. |
-| `identity/context.go` | `WithUserID(ctx, userID)`, `UserIDFromContext(ctx)` | Unexported-key context carrier shared between auth middlewares and handlers. |
-| `mail/mailer.go` | `Mailer` interface (`SendPasswordReset`) | Abstraction for transactional reset email delivery. |
-| `mail/factory.go` | `New(driver, apiKey, from) (Mailer, error)` | Selects `LogMailer` (`"log"`) or `HTTPMailer` (`"http"`). |
-| `mail/log.go` | `LogMailer`, `NewLogMailer(logger)` | Dev-only mailer logging reset links with masked recipient addresses (`maskEmail`). |
-| `mail/http.go` | `HTTPMailer`, `NewHTTPMailer(apiKey, from)` | Posts HTML + text emails to fixed `https://api.resend.com/emails` (`10s` timeout, redirects disabled, status-only errors). |
-| `postgres/pool.go` | `NewPool(ctx, dbUrl) *pgxpool.Pool` | Opens `pgxpool` (`MaxConns: 10`, `MaxConnLifetime: 1h`, `timezone: Asia/Jakarta`, `pgxvec.RegisterTypes`), pings DB fatally on failure. |
-| `ratelimit/ratelimit.go` | `Limiter`, `New(limit, window)`, `(*Limiter).Allow(key)` | Mutex-guarded fixed-window rate limiter with lazy expired-entry sweeps. |
-| `secret/hash.go` | `Hash(value string) string` | Lowercase hex SHA-256 digest (`CHAR(64)`) for high-entropy bearer tokens and API keys. |
-| `timezone/timezone.go` | `Zone = "Asia/Jakarta"`, `Configure() error` | Pins `time.Local` to `Asia/Jakarta` (`UTC+7`) with embedded `time/tzdata`. |
+| `config/config.go` | `Config`, `GoogleConfig`, `OAuthConfig` (`CookieSecure`), `MailConfig` (`Driver`, `From`, Gmail credentials), `MailDriverLog`, `MailDriverGmail`, `LoadConfig`, `loadFrom` | Loads `.env` and validates. `loadFrom` returns errors, which keeps it testable. |
+| `httpx/request.go` | `DecodeJSON`, `WriteDecodeError` | Strict JSON decoding: 1 MiB limit, unknown fields rejected, one value only. Maps errors to `400 invalid_body` or `413 payload_too_large`. |
+| `httpx/response.go` | `WriteJSON`, `WriteError` | JSON bodies and the error envelope. A `nil` payload writes the status only. |
+| `httpx/clientip.go` | `ClientIP` | Takes the host from `RemoteAddr`; never reads proxy headers |
+| `identity/context.go` | `WithUserID`, `UserIDFromContext` | Carries the user ID from either middleware to handlers |
+| `mail/mailer.go` | `Mailer` (`SendPasswordReset`, `SendEmailVerification`) | Transport interface |
+| `mail/factory.go` | `New(driver, from, GmailCredentials)` | Picks the `log` or `gmail` mailer |
+| `mail/log.go` | `LogMailer`, `NewLogMailer` | Development only: logs the link with a masked recipient |
+| `mail/gmail.go` | `GmailMailer`, `GmailCredentials`, `NewGmailMailer` | Refresh-token grant against `oauth2.googleapis.com/token`, then `gmail/v1/users/me/messages/send`. 10 s timeout, no redirects, reads at most 64 KiB of a response. Errors carry the status and the OAuth error code only. |
+| `mail/message.go` | message builders | `multipart/alternative`, quoted-printable. Subjects are "Reset your password" and "Verify your email". |
+| `postgres/pool.go` | `NewPool` | `MaxConns 10`, `MaxConnLifetime 1h`, `timezone=Asia/Jakarta`, `pgxvec.RegisterTypes`; a ping that is fatal on failure |
+| `ratelimit/ratelimit.go` | `Limiter`, `New(limit, window)`, `Allow(key)` | Fixed window. Rejected calls count. Lazy sweep. |
+| `secret/hash.go` | `Hash` | Lower-case hex SHA-256 (`CHAR(64)`) |
+| `timezone/timezone.go` | `Zone`, `Configure` | `time.Local = Asia/Jakarta` with embedded tzdata |
 
 ---
 
 ## 3. Feature Packages (`internal/`)
 
-### `internal/auth`
+### `auth`: password accounts, sessions and the JWT middleware
 
-- **Models & Errors**:
-  - `model.go`: `User`, `RefreshToken`.
-  - `errors.go`: `ErrInvalidInput`, `ErrInvalidCredentials`, `ErrAccountLocked`, `ErrInvalidAccessToken`, `ErrInvalidRefreshToken`, `ErrRefreshTokenNotFound`, `ErrUsernameTaken`, `ErrEmailTaken`, `ErrUserNotFound`, `ErrPasswordAlreadySet`, `ErrReauthenticationRequired`.
-- **Interfaces (`interfaces.go`)**:
-  - `UserRepository`: `CreateUser`, `GetUserByID`, `GetUserByUsernameOrEmail`, `RecordFailedLogin`, `ResetLoginFailures`, `UpdatePassword`, `SetInitialPassword`.
-  - `RefreshTokenRepository`: `Create`, `GetByHash`, `DeleteByHash`, `Rotate`.
-- **Security & Policy**:
-  - `lockout.go`: `lockoutMaxFailedLogins = 5`, `lockoutDuration = 15 * time.Minute`.
-  - `token.go`: `ParseAccessToken(raw, secret) (*Claims, error)`, `(*Claims).UserID()`.
-  - `refresh.go`: `generateRefreshToken()`, `hashRefreshToken()`.
-  - `middleware.go`: `RequireAuth(secret []byte)` (HS256 bearer gate, max 4096 bytes).
-- **Service & Repos**:
-  - `service.go`: `Service`, `NewService(...)`, `RegisterInput`, `LoginInput`, `Result`, `RefreshInput`, `ChangePasswordInput`, `RefreshResult`, `Claims`, `ValidateEmail`, `ValidatePassword`, `Register`, `Login`, `Refresh`, `Logout`, `ChangePassword`, `SetPassword`, `IssueSession` (via OAuth `SessionIssuer` contract).
-  - `repo.go`: `PostgresUserRepository`, `NewUserRepository(pool)`, `UserColumns`, `ScanUser(row)`.
-  - `refresh_repo.go`: `PostgresRefreshTokenRepository`, `NewRefreshTokenRepository(pool)` (transactional `Rotate`).
-- **HTTP (`handler.go`)**:
-  - `Handler`, `NewHandler(svc)`, `Routes(r)`, `ProtectedRoutes(r)`, `UserResponse`, `LoginResponse`, `NewUserResponse`, `NewLoginResponse`, `Register`, `Login`, `Refresh`, `Logout`, `ChangePassword`, `SetPassword`.
+| File | Symbols |
+| --- | --- |
+| `model.go` | `User` (fields include `PasswordHash`, `EmailVerified`, `FailedLogins`, `LockedUntil`, `LastLoginAt`), `RefreshToken` |
+| `errors.go` | `ErrUserNotFound`, `ErrUsernameTaken`, `ErrEmailTaken`, `ErrRefreshTokenNotFound`, `ErrInvalidCredentials`, `ErrEmailUnverified`, `ErrInvalidInput`, `ErrAccountLocked`, `ErrInvalidRefreshToken`, `ErrPasswordAlreadySet`, `ErrReauthenticationRequired`, `ErrInvalidAccessToken` |
+| `interfaces.go` | `UserRepository` (`CreateUser`, `GetUserByIdentifier`, `GetUserByID`, `RecordFailedLogin(maxAttempts, lockDuration)`, `RecordSuccessfulLogin`, `UpdatePassword`, `SetInitialPassword(maxLoginAge) (bool, error)`), `RefreshTokenRepository` (`Create`, `GetByHash`, `DeleteByHash`, `Rotate`), `VerificationSender` (`SendVerification`) |
+| `lockout.go` | `lockoutMaxFailedLogins = 5`, `lockoutDuration = 15 * time.Minute` |
+| `token.go` | `ParseAccessToken`, `(*Claims).UserID` (`Claims` itself is declared in `service.go`: `Username`, `Role`, `PasswordRequired` → `pwd_required`) |
+| `refresh.go` | Refresh token generation (32 bytes, base64url) and hashing |
+| `middleware.go` | `RequireAuth(secret)`, `RequireAuthAllowPasswordless(secret)`. Shared Bearer parsing (≤ 4096 bytes). A `pwd_required` token on a normal route gets `403 password_required`. |
+| `service.go` | `Service`, `NewService`, `SetVerificationSender`; inputs `RegisterInput`, `LoginInput`, `RefreshInput`, `ChangePasswordInput`; outputs `Result`, `RefreshResult`; methods `Register`, `Login`, `Refresh`, `Logout`, `ChangePassword`, `SetPassword`, `IssueSession`; validators `ValidateEmail`, `ValidatePassword`. Constants: issuer `music-backend`, `setPasswordMaxLoginAge = 10m`, `pendingUsernameTTL = 24h`, user-agent ≤ 255, IP ≤ 45. |
+| `repo.go` | `PostgresUserRepository`, `NewUserRepository`, `UserColumns` (const), `ScanUser`. `CreateUser` deletes pending registrations first. |
+| `refresh_repo.go` | `PostgresRefreshTokenRepository`, `NewRefreshTokenRepository`. `Rotate` is DELETE…RETURNING plus INSERT in one transaction. |
+| `handler.go` | `Handler`, `NewHandler`, `Routes` (register, login, refresh, logout), `ProtectedRoutes` (password, password/set), `UserResponse`, `LoginResponse`, `NewUserResponse`, `NewLoginResponse` |
 
-### `internal/apikey`
+### `emailverify`: email verification links
 
-- **Models & Errors**:
-  - `model.go`: `Key` (`ID`, `UserID`, `Name`, `KeyPrefix`, `KeyHash`, `Scopes`, `ExpiresAt`, `RevokedAt`, `LastUsedAt`, `CreatedAt`).
-  - `errors.go`: `ErrInvalidInput`, `ErrAPIKeyNotFound`, `ErrInvalidAPIKey`.
-- **Interfaces & Policy**:
-  - `interfaces.go`: `Repository` (`Create`, `ListByUser`, `Revoke`, `GetByHash`, `TouchLastUsed`).
-  - `policy.go`: `mk_` scheme, 32-byte key generation (`46` raw chars, `12` prefix chars), name/scope (`read`/`write`)/future-expiry validation, `apiKeyLastUsedThrottle = 1m`.
-- **Middleware (`middleware.go`)**:
-  - `Authenticator` interface, `KeyIdentity`, `RequireAPIKey(auth Authenticator)`, `WithKey(ctx, key)`, `KeyFromContext(ctx)`. Verifies `X-API-Key` header (max 512 bytes) without caching, stamps `last_used_at` asynchronously via bounded semaphore (`maxConcurrentLastUsedStamps = 64`, `3s` timeout). *(Implemented and tested; not yet mounted on a route in `router.go`.)*
-- **Service, Repo & HTTP**:
-  - `service.go`: `Service`, `NewService(keys)`, `CreateInput`, `CreateResult`, `CreateAPIKey`, `ListAPIKeys`, `RevokeAPIKey`, `AuthenticateAPIKey`, `TouchAPIKeyUsage`.
-  - `repo.go`: `PostgresRepository`, `NewRepository(pool)`.
-  - `handler.go`: `Handler`, `NewHandler(svc)`, `Routes(r)`, `Create`, `List`, `Revoke`.
+| File | Symbols |
+| --- | --- |
+| `errors.go` | `ErrUserNotFound`, `ErrTokenNotFound`, `ErrInvalidToken` |
+| `interfaces.go` | `Repository` (`FindUserByIdentifier`, `ReplaceToken(userID, hash, ttl)`, `FindUserByToken`, `MarkVerified`), `NormalizeIdentifier` |
+| `service.go` | `Service`, `NewService`, `SendVerification` (implements `auth.VerificationSender`), `Resend`, `Verify(token, password)`, `Wait`. `TokenTTL = 24h`, 32-byte tokens, ≤ 256-char input, 15 s send timeout. Link: `FRONTEND_URL/verify-email?token=`. |
+| `repo.go` | `PostgresRepository`, `NewRepository` |
+| `handler.go` | `VerificationService`, `Handler`, `NewHandler`, `Routes` (`/email/verify`, `/email/resend`). Limits: resend 5/h per identifier and 20/h per IP; verify 10/h per token and 30/h per IP. |
 
-### `internal/oauth`
+`emailverify` imports `auth`; `auth` reaches it only through `auth.VerificationSender`.
 
-- **Models, Errors & Interfaces**:
-  - `model.go`: `ProviderGoogle = "google"`, `Account`.
-  - `errors.go`: `ErrInvalidState`, `ErrEmailNotVerified`, `ErrAccountConflict`, `ErrAccountDisabled`, `ErrInvalidLoginCode`, `ErrUserNotFound`.
-  - `interfaces.go`: `Repository` (`FindUserByOAuth`, `CreateGoogleUser`, `GetUserByID`), `GoogleProvider` (`AuthURL`, `ExchangeAndVerify`), `GoogleClaims`, `SessionIssuer`, `LoginCodeStore`.
-- **Flow Components**:
-  - `cookie.go`: `CookieName`, `stateCookie`, `cookieSigner`, `newCookieSigner(secret)` (HMAC-SHA256).
-  - `pkce.go`: `randomURLToken(nBytes)`, `codeChallengeS256(verifier)`.
-  - `provider.go`: `googleProvider`, `NewGoogleProvider(clientID, clientSecret, redirectURL)` (OIDC discovery + ID token signature/issuer/audience/expiry verification).
-  - `login_code.go`: `LoginCodeTTL = 60s`, `MemoryLoginCodeStore`, `NewMemoryLoginCodeStore(ttl)` (`Put`, `Take`, `SweepLoop`).
-  - `limiter.go`: `rateLimiter`, `newRateLimiter(limit)` (`limiterWindow = 1m`).
-  - `username.go`: `generateUsername`, `usernameBase`, `truncate` (sanitizes Google email local part to `[a-z0-9_.-]`, retries up to `maxUsernameAttempts = 3` on collision).
-- **Service, Repo & HTTP**:
-  - `service.go`: `Service`, `NewService(...)`, `LoginInput`, `ExchangeInput`, `AuthURL`, `LoginWithGoogle`, `IssueLoginCode`, `ExchangeLoginCode`.
-  - `repo.go`: `PostgresRepository`, `NewRepository(pool)`.
-  - `handler.go`: `LoginService` interface, `HandlerConfig`, `Handler`, `NewHandler(svc, cfg)`, `Routes(r)`, `Login`, `Callback`, `Exchange`.
+### `passwordreset`: forgot and reset password
 
-### `internal/passwordreset`
+| File | Symbols |
+| --- | --- |
+| `errors.go` | `ErrUserNotFound`, `ErrTokenNotFound`, `ErrInvalidResetToken` |
+| `interfaces.go` | `Repository` (`FindUserByEmail`, `ReplaceToken`, `ResetPassword`), `NormalizeEmail` |
+| `service.go` | `Service`, `NewService(repo, mailer, frontendURL, ttl, bcryptCost)`, `RequestReset`, `ResetPassword`, `Wait` |
+| `repo.go` | `PostgresRepository`, `NewRepository`. `ResetPassword` runs one transaction: lock the token; revoke API keys if the email was unverified; set the password and `email_verified` and clear the lockout; spend tokens; delete refresh tokens. |
+| `handler.go` | `ResetService`, `Handler`, `NewHandler`, `Routes`, `Forgot`, `Reset` |
 
-- **Errors & Interfaces**:
-  - `errors.go`: `ErrUserNotFound`, `ErrTokenNotFound`, `ErrInvalidResetToken`.
-  - `interfaces.go`: `Repository` (`FindUserByEmail`, `ReplaceToken`, `ResetPassword`), `NormalizeEmail`.
-- **Service, Repo & HTTP**:
-  - `service.go`: `Service`, `NewService(repo, mailer, frontendURL, tokenTTL, bcryptCost)`, `RequestReset`, `ResetPassword`, `Wait()`.
-  - `repo.go`: `PostgresRepository`, `NewRepository(pool)`.
-  - `handler.go`: `ResetService` interface, `Handler`, `NewHandler(svc)`, `Routes(r)`, `Forgot`, `Reset`.
+Imports from `auth`: `User`, `ScanUser`, `UserColumns`, `ValidateEmail`, `ValidatePassword`.
 
-### `internal/avatar`
+### `oauth`: Google sign-in
 
-- **Errors**: `errors.go` (`ErrInvalidInput`, `ErrNotFound`).
-- **Service (`service.go`)**: `Service`, `NewService(repo)`, `Get`, `Save` (decodes PNG/JPEG pixel data max `512x512`, composites onto white RGBA ground, re-encodes as JPEG quality 85), `Delete`.
-- **Repo (`repo.go`)**: `Repository` interface, `PostgresRepository`, `NewRepository(pool)`.
-- **HTTP (`handler.go`)**: `Handler`, `NewHandler(svc)`, `Routes(r)`, `Get`, `Save`, `Delete` (512 KiB body cap, `20/hour` per-user `PUT` limiter).
+| File | Symbols |
+| --- | --- |
+| `model.go` | `ProviderGoogle = "google"`, `Account` |
+| `errors.go` | Repository errors: `ErrAccountNotFound`, `ErrUserNotFound`, `ErrUsernameConflict`, `ErrEmailConflict`, `ErrProviderAccountConflict`, `ErrUserAccountConflict`. Domain errors: `ErrInvalidState`, `ErrOAuthExchangeFailed`, `ErrInvalidIDToken`, `ErrEmailNotVerified`, `ErrAccountConflict`, `ErrAccountUnverified`, `ErrAccountDisabled`, `ErrInvalidLoginCode`. |
+| `interfaces.go` | `Repository` (`GetUserByProvider`, `LinkAccount`, `DeletePendingUser`, `GetUserByEmail`, `GetUserByID`, `CreateUserWithAccount`), `GoogleProvider` (`AuthURL`, `Exchange`), `GoogleClaims` (`Subject`, `Email`, `EmailVerified`, `HostedDomain`), `SessionIssuer` (`IssueSession`), `LoginCodeStore` (`Put`, `Take`) |
+| `cookie.go` | `oauth_google_state` cookie; HMAC-SHA256 signer over `{state, verifier, exp}` |
+| `pkce.go` | 32-byte URL-safe random tokens, S256 challenge |
+| `provider.go` | `NewGoogleProvider`: lazy OIDC discovery, 15 s exchange, ID-token verification. The only untested seam, kept deliberately thin. |
+| `login_code.go` | `LoginCodeTTL = 60s`, `MemoryLoginCodeStore`, `NewMemoryLoginCodeStore`, `Put`, `Take`, `SweepLoop`. Holds at most 10,000 codes; each maps to a user ID only. |
+| `limiter.go` | Its own copy of the fixed-window limiter, 30/min (pending migration to `platform/ratelimit`) |
+| `username.go` | `generateUsername` from the email local part (`[a-z0-9_.-]`, `user` prefix when shorter than 3, base ≤ 90 characters, random suffix on retry), `maxUsernameAttempts = 3` |
+| `service.go` | `Service`, `NewService`, `LoginInput`, `ExchangeInput`, `AuthURL`, `LoginWithGoogle` (the decision tree), `IssueLoginCode`, `ExchangeLoginCode` (the only place the Google flow mints tokens) |
+| `repo.go` | `PostgresRepository`, `NewRepository`. `LinkAccount` requires an active, verified user. `CreateUserWithAccount` runs in one transaction. |
+| `handler.go` | `LoginService`, `HandlerConfig`, `Handler`, `NewHandler`, `Routes`, `Login`, `Callback`, `Exchange`. Redirects to `FRONTEND_URL/login?error=…` with whitelisted codes. |
 
-### `internal/track`
+### `apikey`: API keys for future external plugins
 
-- **Models, DTOs & Errors**:
-  - `model.go`: `TrackRow`, `ArtistRow`, `GenreRow`, `ReleaseRow`, `TrackMetadataRow`.
-  - `dto.go`: `TrackMetadataResponse`, `ArtistCredit`, `GenreTag`, `ReleaseItem`, `ExternalLink` (`snake_case`, numeric IDs).
-  - `errors.go`: `ErrTrackNotFound`.
-- **Interfaces, Service, Repo & HTTP**:
-  - `interfaces.go`: `Repository` (`GetTrackMetadata`).
-  - `service.go`: `Service`, `NewService(tracks)`, `GetTrackMetadata` (validates UUIDs, strips zero UUIDs, parses `relations` JSONB).
-  - `repo.go`: `PostgresRepository`, `NewRepository(pool)` (`pgx.Batch` across 4 queries).
-  - `handler.go`: `Handler`, `NewHandler(svc)`, `Routes(r)`, `GetTrack`.
+| File | Symbols |
+| --- | --- |
+| `model.go` | `Key` |
+| `errors.go` | `ErrInvalidInput`, `ErrAPIKeyNotFound`, `ErrInvalidAPIKey` |
+| `interfaces.go` | `Repository` (`Create`, `ListByUser`, `Revoke`, `GetByHash`, `TouchLastUsed`) |
+| `policy.go` | `mk_` + 32 random bytes (46 characters), 12-character prefix, name 1–100 runes, scopes `read`/`write` (default `read`), expiry must be in the future (stored in UTC), `last_used_at` throttled to 1 minute |
+| `middleware.go` | `Authenticator`, `KeyIdentity`, `RequireAPIKey` (`X-API-Key` ≤ 512 bytes; usage stamps asynchronous, at most 64 concurrent, 3 s timeout), `WithKey`, `KeyFromContext`. **Not mounted.** |
+| `service.go` | `Service`, `NewService`, `CreateInput`, `CreateResult`, `CreateAPIKey`, `ListAPIKeys`, `RevokeAPIKey`, `AuthenticateAPIKey`, `TouchAPIKeyUsage` |
+| `repo.go` | `PostgresRepository`, `NewRepository` (every statement is scoped by `user_id`) |
+| `handler.go` | `Handler`, `NewHandler`, `Routes`, `Create`, `List`, `Revoke` |
 
-### `internal/catalog`
+### `avatar`: profile pictures
 
-- **Models, DTOs, Errors & Normalization**:
-  - `model.go`: `Relation`, `Track`, `TrackSeedInput`, `VariantType`, `TrackRecordingVariant`, `Artist`, `TrackArtist`, `TrackEmbedding`.
-  - `dto.go`: `AlbumAppearance`, `RelatedVariant`, `TrackSummaryDTO`, `TrackSuggestionDTO`, `GenreDTO`, `TrackDetailDTO` (`camelCase`, `json:"id,string"`).
-  - `errors.go`: `ErrInvalidInput`, `ErrTrackNotFound`.
-  - `normalize.go`: `normalizeText(s string) string`.
-- **Interfaces, Service, Repo & HTTP**:
-  - `interfaces.go`: `Repository` (`GetTrackDetail`, `GetSimilarTracks`, `SearchTracks`, `ListGenres`, `RandomTrackID`).
-  - `service.go`: `Service`, `NewService(tracks)`, `GetTrackDetail`, `SimilarTracks`, `RandomTrackID`, `ListGenres`, `SuggestTracks`, `SearchTracks`.
-  - `repo.go`: `PostgresRepository`, `NewRepository(pool)` (HNSW `halfvec` similarity search, trigram text/genre search, genre counts, random track with embedding). *(Note: `mock_repo.go` provides `MockRepository`, `ToSummary`, and `ToDetail` for tests/reference only; `app.go` wires `PostgresRepository`.)*
-  - `handler.go`: `Handler`, `NewHandler(svc)`, `Routes(r)`, `SimilarTracks`, `SearchTracks`, `SuggestTracks`, `RandomTrack`, `ListGenres`.
+| File | Symbols |
+| --- | --- |
+| `errors.go` | `ErrInvalidInput`, `ErrNotFound` |
+| `service.go` | `Service`, `NewService`, `Get`, `Save` (detects JPEG/PNG from the bytes, ≤ 512×512, white RGBA ground, JPEG quality 85), `Delete` |
+| `repo.go` | `Repository`, `PostgresRepository`, `NewRepository` (upsert with `ON CONFLICT`) |
+| `handler.go` | `Handler`, `NewHandler`, `Routes`, `Get`, `Save`, `Delete`. The body is capped at 512 KiB; `PUT` is limited to 20/h per user. |
+
+### `favorite`: favorites and recommendations
+
+| File | Symbols |
+| --- | --- |
+| `model.go` | `Track` (`id,string`, `title`, `artistDisplay`), `Favorite` (+ `favoritedAt`), `Similar`, `Recommendation` (+ `matchConfidence`, `because`) |
+| `errors.go` | `ErrInvalidInput`, `ErrTrackNotFound`, `ErrLimitReached`, `ErrNoVector` |
+| `repo.go` | `Repository` (`List`, `All`, `Add(limit)`, `Remove`), `PostgresRepository`, `NewRepository`. `Add` locks the user row `FOR NO KEY UPDATE`. |
+| `service.go` | `SimilarFinder` (`Similar(trackID, exclude, limit)`), `Service`, `NewService`, `List`, `IDs`, `Add`, `Remove`, `Recommendations`. Constants: `maxFavorites = 500`, list default 20 / max 50 / offset ≤ 500, recommendations ≤ 50, `maxSeeds = 10`, `seedWindow = 20`, `neighboursEach = 50`, `maxExcluded = 200`. |
+| `recommend.go` | `rank`: reciprocal-rank fusion (k = 60), `displayKey` deduplication, a reserved top 2 per seed, a 3:1 interleave, tie-breaks |
+| `handler.go` | `Handler`, `NewHandler`, `Routes` (`/`, `/ids`, `/recommendations`, `PUT`/`DELETE /{trackId}`). Limits: writes 120/min and recommendations 20/min per user. Responses are `private, no-store`. |
+
+`favorite` never imports `catalog`.
+
+### `track`: track metadata page
+
+| File | Symbols |
+| --- | --- |
+| `model.go` | `TrackRow`, `ArtistRow`, `GenreRow`, `ReleaseRow`, `TrackMetadataRow` |
+| `dto.go` | `TrackMetadataResponse`, `ArtistCredit`, `GenreTag`, `ReleaseItem`, `ExternalLink` (`snake_case`, numeric IDs) |
+| `errors.go` | `ErrTrackNotFound` |
+| `interfaces.go` | `Repository` (`GetTrackMetadata`) |
+| `service.go` | `Service`, `NewService`, `GetTrackMetadata` (UUID cleaning, `relations` → `external_links`, non-nil slices) |
+| `repo.go` | `PostgresRepository`, `NewRepository` (one `pgx.Batch` of 4 queries) |
+| `handler.go` | `Handler`, `NewHandler`, `Routes`, `GetTrack` (`public, max-age=300` / `no-store`) |
+
+### `catalog`: similarity, search, genres, random
+
+| File | Symbols |
+| --- | --- |
+| `model.go` | `Relation`, `Track`, `TrackSeedInput`, `VariantType`, `TrackRecordingVariant`, `Artist`, `TrackArtist`, `TrackEmbedding` |
+| `dto.go` | `TrackSummaryDTO`, `TrackSuggestionDTO`, `GenreDTO`, `TrackDetailDTO`, `AlbumAppearance`, `RelatedVariant` (`camelCase`, `id,string`) |
+| `errors.go` | `ErrInvalidInput`, `ErrTrackNotFound` |
+| `normalize.go` | `normalizeText`: must match how `tracks.norm_*` were written |
+| `interfaces.go` | `Repository` (`GetTrackDetail`, `GetSimilarTracks`, `SearchTracks`, `ListGenres`, `RandomTrackID`) |
+| `service.go` | `Service`, `NewService`, `SimilarTracks`, `SuggestTracks`, `SearchTracks`, `ListGenres`, `RandomTrackID`, `GetTrackDetail` (not routed). Limits: similar 1–100 (default 10) with ≤ 200 excluded; suggest 1–20 (default 8); search 1–50 (default 20) with offset ≤ 1000; `q` ≤ 100 runes and ≤ 8 words; `genreMinScore = 0.1`. |
+| `repo.go` | `PostgresRepository`, `NewRepository`: HNSW query with `SET LOCAL hnsw.ef_search = 200`, trigram search, genre list and search, random |
+| `mock_repo.go` | `MockRepository`, `NewMockRepository`, `ToSummary`, `ToDetail` (tests and reference only; `matchConfidence` placeholder 0.95) |
+| `handler.go` | `Handler`, `NewHandler`, `Routes`, `SimilarTracks`, `SearchTracks`, `SuggestTracks`, `ListGenres`, `RandomTrack`. Limits: similar 120/min per IP; the other four share 300/min per IP. |
 
 ---
 
-## 4. Unit Test Architecture
+## 4. Tests
 
-All `*_test.go` suites run completely offline with in-memory fakes/mocks (no PostgreSQL or network dependencies required):
-- `internal/app`: `logging_test.go`, `router_test.go`
-- `internal/platform`: `config/config_test.go`, `mail/{factory,http,log}_test.go`, `ratelimit/ratelimit_test.go`, `timezone/timezone_test.go`
-- `internal/auth`: `handler_test.go`, `middleware_test.go`, `service_test.go`
-- `internal/apikey`: `middleware_test.go`, `service_test.go`
-- `internal/oauth`: `cookie_test.go`, `handler_test.go`, `limiter_test.go`, `login_code_test.go`, `pkce_test.go`, `service_test.go`, `username_test.go`
-- `internal/passwordreset`: `handler_test.go`, `service_test.go`
-- `internal/avatar`: `handler_test.go`
-- `internal/track`: `handler_test.go`, `service_test.go`
-- `internal/catalog`: `handler_test.go`, `mock_repo_test.go`, `repo_test.go`, `service_test.go`
+`go test ./...` runs offline with in-memory fakes. No Postgres, Docker or network is needed.
+
+| Package | Test files |
+| --- | --- |
+| `app` | `logging_test.go` (no query string in logs), `router_test.go` |
+| `platform` | `config/config_test.go`, `mail/{factory,gmail,log}_test.go`, `ratelimit/ratelimit_test.go`, `timezone/timezone_test.go` |
+| `auth` | `handler_test.go`, `middleware_test.go`, `password_required_test.go`, `service_test.go` |
+| `emailverify` | `handler_test.go`, `service_test.go` |
+| `passwordreset` | `handler_test.go`, `service_test.go` |
+| `oauth` | `cookie_test.go`, `handler_test.go`, `limiter_test.go`, `login_code_test.go`, `pkce_test.go`, `service_test.go` (decision tree), `username_test.go` |
+| `apikey` | `middleware_test.go`, `service_test.go` |
+| `avatar` | `handler_test.go` |
+| `favorite` | `handler_test.go`, `recommend_test.go` |
+| `track` | `handler_test.go`, `service_test.go` |
+| `catalog` | `handler_test.go`, `mock_repo_test.go`, `repo_test.go`, `service_test.go` |
+
+Two parts are untested: the network calls of the Google provider (`provider.go`) and the SQL itself, since repositories are faked.
