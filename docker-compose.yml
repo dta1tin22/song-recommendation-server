@@ -12,8 +12,9 @@ services:
       - frontend_node_modules:/app/node_modules
     environment:
       # Vite already binds 0.0.0.0:5173 (see frontend/vite.config.ts).
-      # Set CHOKIDAR_USEPOLLING=true if HMR misses changes (Docker Desktop / VM).
-      CHOKIDAR_USEPOLLING: "${CHOKIDAR_USEPOLLING:-false}"
+      # Polling is needed for HMR on a bind mount (Docker Desktop / VM). Set
+      # CHOKIDAR_USEPOLLING=false on a Linux host to save CPU.
+      CHOKIDAR_USEPOLLING: "${CHOKIDAR_USEPOLLING:-true}"
       # Container-to-container: proxy /api to the backend service, not localhost.
       VITE_PROXY_TARGET: "http://backend:8080"
     depends_on:

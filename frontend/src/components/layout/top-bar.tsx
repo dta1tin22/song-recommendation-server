@@ -21,10 +21,10 @@ const NAV_ITEMS = [
   { id: "random", label: "Random", to: PATHS.random },
 ] as const;
 
-// Secondary destinations, kept in the account menu. Neither has a page yet.
-const ACCOUNT_LINKS = [
-  { id: "history", label: "History", to: "#", Icon: History },
-  { id: "api", label: "API", to: "#", Icon: Code },
+// Planned destinations, listed in the account menu but disabled until they exist.
+const COMING_SOON_ITEMS = [
+  { id: "history", label: "History", Icon: History },
+  { id: "api", label: "API", Icon: Code },
 ] as const;
 
 export function TopBar() {
@@ -142,14 +142,13 @@ export function TopBar() {
 
                     <DropdownMenu.Separator className="my-1 h-px bg-border" />
 
-                    {ACCOUNT_LINKS.map(({ id, label, to, Icon }) => (
-                      <DropdownMenu.Item
-                        key={id}
-                        className={MENU_ITEM_CLASS}
-                        onSelect={() => navigate(to)}
-                      >
+                    {COMING_SOON_ITEMS.map(({ id, label, Icon }) => (
+                      <DropdownMenu.Item key={id} className={MENU_ITEM_CLASS} disabled>
                         <Icon aria-hidden="true" className="size-4 text-muted-foreground" />
                         {label}
+                        <span className="ml-auto pl-3 text-xs text-muted-foreground">
+                          Coming soon
+                        </span>
                       </DropdownMenu.Item>
                     ))}
 
