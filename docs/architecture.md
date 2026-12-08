@@ -124,17 +124,17 @@ sequenceDiagram
     participant UI as SignupForm / VerifyEmailForm
     participant API as Go API
     participant DB as PostgreSQL
-    participant Mail as Mailer (log | Gmail)
+    participant Mail as Mailer (log or Gmail)
 
-    UI->>API: POST /auth/register {username,email,password}
-    API->>DB: TX: delete matching pending registration; INSERT user (email_verified=false)
-    API->>DB: retire old verification tokens; INSERT token hash (expires now()+24h)
-    API-->>Mail: background: FRONTEND_URL/verify-email?token=…
+    UI->>API: POST /auth/register {username, email, password}
+    API->>DB: TX - delete matching pending registration, then INSERT user (email_verified=false)
+    API->>DB: retire old verification tokens, then INSERT token hash (expires now()+24h)
+    API-->>Mail: background send of FRONTEND_URL/verify-email?token=...
     API-->>UI: 201 UserResponse (not signed in)
-    UI->>API: POST /auth/email/verify {token,password}
-    API->>DB: find active user by unused, unexpired token; bcrypt compare
-    API->>DB: TX: lock token, set email_verified=true (if hash unchanged), spend all tokens
-    API-->>UI: 204 → /login?verified=success
+    UI->>API: POST /auth/email/verify {token, password}
+    API->>DB: find active user by unused, unexpired token, then bcrypt compare
+    API->>DB: TX - lock token, set email_verified=true (if hash unchanged), spend all tokens
+    API-->>UI: 204, then SPA opens /login?verified=success
 ```
 
 - Registration validates the input:
@@ -179,7 +179,7 @@ sequenceDiagram
     UI->>API: {refresh_token}
     API->>DB: SELECT by hash (expired → delete, 401)
     API->>DB: SELECT user (missing/inactive → 401)
-    API->>DB: TX: DELETE … WHERE hash AND expires_at>now() RETURNING user_id; INSERT new hash
+    API->>DB: TX - DELETE ... WHERE hash AND expires_at > now() RETURNING user_id, then INSERT new hash
     API-->>UI: 200 {token, expires_at, refresh_token, refresh_token_expires_at}
 ```
 
@@ -198,7 +198,7 @@ sequenceDiagram
     participant API as /api/v1/auth/google/*
     participant G as Google
 
-    B->>API: GET /login (plain <a> navigation)
+    B->>API: GET /login (plain link navigation)
     API-->>B: 302 Google + HttpOnly signed cookie {state, verifier, exp}
     B->>G: consent
     G-->>B: 302 /callback?code&state
