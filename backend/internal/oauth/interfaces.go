@@ -14,7 +14,16 @@ type Repository interface {
 	// It returns ErrAccountNotFound when no link exists.
 	GetUserByProvider(ctx context.Context, provider, providerUserID string) (*auth.User, error)
 
-	// GetUserByEmail is used only to detect a conflicting local account.
+	// LinkAccount attaches an external identity to an existing active account
+	// whose email is verified, or returns ErrUserNotFound. Constraint violations
+	// surface as the Err*Conflict sentinels.
+	LinkAccount(ctx context.Context, account *Account) error
+
+	// DeletePendingUser removes a registration that was never verified or used,
+	// or returns ErrUserNotFound when the user is not one.
+	DeletePendingUser(ctx context.Context, userID int64) error
+
+	// GetUserByEmail finds a local account that already owns the address.
 	// It returns ErrUserNotFound when no row matches.
 	GetUserByEmail(ctx context.Context, email string) (*auth.User, error)
 
@@ -44,6 +53,8 @@ type GoogleClaims struct {
 	Subject       string
 	Email         string
 	EmailVerified bool
+	// HostedDomain is the "hd" claim, set for Google Workspace accounts.
+	HostedDomain string
 }
 
 // SessionIssuer is implemented by *auth.Service. It is the seam that lets the

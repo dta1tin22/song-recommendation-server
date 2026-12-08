@@ -14,14 +14,25 @@ import (
 const maxAccessTokenBytes = 4096
 
 // RequireAuth rejects requests without a valid HS256 access token and stores the
-// authenticated user ID in the request context.
+// authenticated user ID in the request context. A token of an account that still
+// has to set its first password is refused with 403 password_required.
 //
-// Scope: this middleware verifies the token's signature, algorithm, issuer and
-// expiry only. It deliberately does not re-read the user from the database (a
+// Scope: this middleware verifies the token's signature, algorithm, issuer,
+// expiry and the password_required claim only. It deliberately does not re-read the user from the database (a
 // deactivated account stays usable until its access token expires), does not
 // enforce roles, and has no notion of revoked tokens or API keys. Those belong
 // to the API-key authentication path.
 func RequireAuth(secret []byte) func(http.Handler) http.Handler {
+	return requireToken(secret, false)
+}
+
+// RequireAuthAllowPasswordless is RequireAuth for the password endpoints, which
+// a passwordless account must reach in order to stop being one.
+func RequireAuthAllowPasswordless(secret []byte) func(http.Handler) http.Handler {
+	return requireToken(secret, true)
+}
+
+func requireToken(secret []byte, allowPasswordless bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, ok := bearerToken(r.Header.Get("Authorization"))
@@ -39,6 +50,11 @@ func RequireAuth(secret []byte) func(http.Handler) http.Handler {
 			userID, err := claims.UserID()
 			if err != nil {
 				writeUnauthorized(w)
+				return
+			}
+
+			if claims.PasswordRequired && !allowPasswordless {
+				httpx.WriteError(w, http.StatusForbidden, "password_required", "set a password to continue")
 				return
 			}
 

@@ -170,7 +170,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       writeStoredUser(user);
       return { ...current, user };
     });
-  }, []);
+    // The current access token still says "password required"; replace it.
+    void refresh();
+  }, [refresh]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ ...state, signIn, signOut, refresh, markPasswordSet }),

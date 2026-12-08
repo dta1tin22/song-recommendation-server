@@ -42,6 +42,7 @@ export type GoogleErrorCode =
   | "invalid_state"
   | "email_not_verified"
   | "account_conflict"
+  | "account_unverified"
   | "account_disabled"
   | "invalid_code"
   | "google_failed";

@@ -33,6 +33,10 @@ type fakeRepo struct {
 	// a test simulate the row another request inserted.
 	onCreateErr func()
 
+	linkErr error
+	linked  []*Account
+	deleted []int64
+
 	createCalls     int
 	createdUsers    []*auth.User
 	createdAccounts []*Account
@@ -58,6 +62,24 @@ func (f *fakeRepo) GetUserByProvider(_ context.Context, provider, sub string) (*
 		return user, nil
 	}
 	return nil, ErrAccountNotFound
+}
+
+func (f *fakeRepo) LinkAccount(_ context.Context, account *Account) error {
+	if f.linkErr != nil {
+		return f.linkErr
+	}
+	f.linked = append(f.linked, account)
+	return nil
+}
+
+func (f *fakeRepo) DeletePendingUser(_ context.Context, id int64) error {
+	f.deleted = append(f.deleted, id)
+	for email, user := range f.byEmail {
+		if user.ID == id {
+			delete(f.byEmail, email)
+		}
+	}
+	return nil
 }
 
 func (f *fakeRepo) GetUserByEmail(_ context.Context, email string) (*auth.User, error) {
@@ -277,20 +299,6 @@ func TestLoginWithGoogleCreatesUser(t *testing.T) {
 	}
 }
 
-func TestLoginWithGoogleRejectsExistingPasswordAccount(t *testing.T) {
-	svc, repo, provider, _, _ := newTestService()
-	provider.claims = verifiedClaims("sub-9", "alice@example.com")
-	repo.byEmail["alice@example.com"] = &auth.User{ID: 3, Username: "alice"}
-
-	_, err := svc.LoginWithGoogle(context.Background(), loginInput())
-	if !errors.Is(err, ErrAccountConflict) {
-		t.Fatalf("error = %v, want ErrAccountConflict", err)
-	}
-	if repo.createCalls != 0 {
-		t.Errorf("CreateUserWithAccount called %d times, want 0", repo.createCalls)
-	}
-}
-
 func TestLoginWithGoogleProviderFailure(t *testing.T) {
 	svc, _, provider, _, _ := newTestService()
 	provider.err = fmt.Errorf("%w: google said no", ErrOAuthExchangeFailed)
@@ -497,5 +505,73 @@ func TestExchangeLoginCodePropagatesIssuerFailure(t *testing.T) {
 	_, err := svc.ExchangeLoginCode(context.Background(), ExchangeInput{Code: code})
 	if err == nil || !strings.Contains(err.Error(), "signing failed") {
 		t.Fatalf("error = %v, want the issuer failure", err)
+	}
+}
+
+func TestLoginWithGoogleExistingEmail(t *testing.T) {
+	loggedIn := time.Now()
+	local := func(email string) *auth.User {
+		return &auth.User{ID: 42, Email: email, PasswordHash: "hash", Role: "user", IsActive: true}
+	}
+
+	tests := []struct {
+		name                string
+		email, hostedDomain string
+		mutate              func(*auth.User)
+		wantErr             error
+		wantLinked          bool
+		wantReplaced        bool
+	}{
+		{name: "verified gmail is linked", email: "a@gmail.com",
+			mutate: func(u *auth.User) { u.EmailVerified = true }, wantLinked: true},
+		{name: "verified workspace is linked", email: "a@corp.example", hostedDomain: "corp.example",
+			mutate: func(u *auth.User) { u.EmailVerified = true }, wantLinked: true},
+		{name: "verified other domain is refused", email: "a@example.com",
+			mutate: func(u *auth.User) { u.EmailVerified = true }, wantErr: ErrAccountConflict},
+		{name: "pending registration is replaced", email: "a@gmail.com",
+			mutate: func(*auth.User) {}, wantReplaced: true},
+		{name: "used unverified account is refused", email: "a@gmail.com",
+			mutate: func(u *auth.User) { u.LastLoginAt = &loggedIn }, wantErr: ErrAccountUnverified},
+		{name: "disabled account is refused", email: "a@gmail.com",
+			mutate: func(u *auth.User) { u.EmailVerified, u.IsActive = true, false }, wantErr: ErrAccountDisabled},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, repo, provider, _, _ := newTestService()
+			provider.claims = verifiedClaims("sub-1", tt.email)
+			provider.claims.HostedDomain = tt.hostedDomain
+			existing := local(tt.email)
+			tt.mutate(existing)
+			repo.byEmail[tt.email] = existing
+
+			user, err := svc.LoginWithGoogle(context.Background(), loginInput())
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if got := len(repo.linked) == 1; got != tt.wantLinked {
+				t.Errorf("linked = %v, want %v", got, tt.wantLinked)
+			}
+			if got := len(repo.deleted) == 1; got != tt.wantReplaced {
+				t.Errorf("pending replaced = %v, want %v", got, tt.wantReplaced)
+			}
+			if tt.wantLinked && user.ID != 42 {
+				t.Errorf("signed in as %d, want the existing account", user.ID)
+			}
+			if tt.wantReplaced && (user.PasswordHash != "" || repo.createCalls != 1) {
+				t.Errorf("replacement kept the old password or was not created: %+v", user)
+			}
+		})
+	}
+}
+
+func TestLoginWithGoogleRefusesSecondIdentity(t *testing.T) {
+	svc, repo, provider, _, _ := newTestService()
+	provider.claims = verifiedClaims("sub-2", "a@gmail.com")
+	repo.byEmail["a@gmail.com"] = &auth.User{ID: 42, IsActive: true, EmailVerified: true, Role: "user"}
+	repo.linkErr = ErrUserAccountConflict
+
+	if _, err := svc.LoginWithGoogle(context.Background(), loginInput()); !errors.Is(err, ErrAccountConflict) {
+		t.Fatalf("error = %v, want ErrAccountConflict", err)
 	}
 }

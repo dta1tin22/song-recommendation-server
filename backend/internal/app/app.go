@@ -15,6 +15,8 @@ import (
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/emailverify"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/favorite"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
@@ -54,6 +56,9 @@ func Run(cfg *config.Config) {
 
 	avatarHandler := avatar.NewHandler(avatar.NewService(avatar.NewRepository(dbPool)))
 
+	favoriteService := favorite.NewService(favorite.NewRepository(dbPool), similarFinder{catalog: catalogService})
+	favoriteHandler := favorite.NewHandler(favoriteService)
+
 	oauthRepo := oauth.NewRepository(dbPool)
 	googleProvider := oauth.NewGoogleProvider(cfg.Google.ClientID, cfg.Google.ClientSecret, cfg.Google.RedirectURL)
 	loginCodes := oauth.NewMemoryLoginCodeStore(oauth.LoginCodeTTL)
@@ -71,10 +76,19 @@ func Run(cfg *config.Config) {
 	defer stopSweep()
 	go loginCodes.SweepLoop(sweepCtx, time.Minute)
 
-	mailer, err := mail.New(cfg.Mail.Driver, cfg.Mail.APIKey, cfg.Mail.From)
+	mailer, err := mail.New(cfg.Mail.Driver, cfg.Mail.From, mail.GmailCredentials{
+		ClientID:     cfg.Mail.GmailClientID,
+		ClientSecret: cfg.Mail.GmailClientSecret,
+		RefreshToken: cfg.Mail.GmailRefreshToken,
+	})
 	if err != nil {
 		log.Fatalf("Create mailer: %v", err)
 	}
+
+	verifyService := emailverify.NewService(emailverify.NewRepository(dbPool), mailer, cfg.OAuth.FrontendURL)
+	authService.SetVerificationSender(verifyService)
+	verifyHandler := emailverify.NewHandler(verifyService)
+	defer verifyService.Wait()
 
 	resetRepo := passwordreset.NewRepository(dbPool)
 	resetService := passwordreset.NewService(resetRepo, mailer, cfg.OAuth.FrontendURL, cfg.PasswordResetTTL, cfg.BCryptCost)
@@ -83,7 +97,7 @@ func Run(cfg *config.Config) {
 	// finish when the server stops.
 	defer resetService.Wait()
 
-	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, catalogHandler, metadataHandler, avatarHandler)
+	r := NewRouter(cfg, authHandler, apiKeyHandler, oauthHandler, resetHandler, verifyHandler, catalogHandler, metadataHandler, avatarHandler, favoriteHandler)
 
 	srv := &http.Server{
 		Addr:              fmt.Sprintf(":%s", cfg.Port),

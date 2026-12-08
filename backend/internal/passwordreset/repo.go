@@ -88,6 +88,7 @@ func (r *PostgresRepository) ResetPassword(ctx context.Context, tokenHash, passw
 	const updatePassword = `
 		UPDATE users
 		SET password_hash = $2,
+		    email_verified = TRUE,
 		    failed_logins = 0,
 		    locked_until  = NULL,
 		    updated_at    = now()
@@ -99,6 +100,14 @@ func (r *PostgresRepository) ResetPassword(ctx context.Context, tokenHash, passw
 		WHERE user_id = $1 AND used_at IS NULL
 	`
 	const endSessions = `DELETE FROM refresh_tokens WHERE user_id = $1`
+	// An account whose address was never verified may have been created by
+	// someone else; its API keys must not outlive the owner taking it over.
+	const revokeUnverifiedKeys = `
+		UPDATE api_keys
+		SET revoked_at = now()
+		WHERE user_id = $1 AND revoked_at IS NULL
+		  AND EXISTS (SELECT 1 FROM users WHERE id = $1 AND NOT email_verified)
+	`
 
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -112,6 +121,11 @@ func (r *PostgresRepository) ResetPassword(ctx context.Context, tokenHash, passw
 			return ErrTokenNotFound
 		}
 		return fmt.Errorf("lock reset token: %w", err)
+	}
+
+	// Before the update below marks the address verified.
+	if _, err := tx.Exec(ctx, revokeUnverifiedKeys, userID); err != nil {
+		return fmt.Errorf("revoke api keys: %w", err)
 	}
 
 	tag, err := tx.Exec(ctx, updatePassword, userID, passwordHash)

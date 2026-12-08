@@ -25,6 +25,8 @@ type Repository interface {
 	// transaction:
 	//   - the token must be unused, unexpired and belong to an active account;
 	//   - the password hash is replaced and the login lockout is cleared;
+	//   - the email is marked verified (the link proves it), and if it was not
+	//     before, the account's API keys are revoked;
 	//   - every refresh token of the user is deleted, ending all sessions;
 	//   - the token (and any other unused token of the user) is marked used.
 	// It returns ErrTokenNotFound, changing nothing, when the token cannot be

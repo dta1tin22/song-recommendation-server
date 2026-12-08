@@ -3,7 +3,7 @@ package mail
 import "testing"
 
 func TestNewSelectsDriver(t *testing.T) {
-	logMailer, err := New(DriverLog, "", "")
+	logMailer, err := New(DriverLog, "", GmailCredentials{})
 	if err != nil {
 		t.Fatalf("New(log) returned error: %v", err)
 	}
@@ -11,29 +11,31 @@ func TestNewSelectsDriver(t *testing.T) {
 		t.Errorf("New(log) = %T, want *LogMailer", logMailer)
 	}
 
-	httpMailer, err := New(DriverHTTP, "re_key", "no-reply@example.com")
+	gmailMailer, err := New(DriverGmail, "no-reply@example.com", testGmailCreds)
 	if err != nil {
-		t.Fatalf("New(http) returned error: %v", err)
+		t.Fatalf("New(gmail) returned error: %v", err)
 	}
-	if _, ok := httpMailer.(*HTTPMailer); !ok {
-		t.Errorf("New(http) = %T, want *HTTPMailer", httpMailer)
+	if _, ok := gmailMailer.(*GmailMailer); !ok {
+		t.Errorf("New(gmail) = %T, want *GmailMailer", gmailMailer)
 	}
 }
 
 func TestNewRejectsBadInput(t *testing.T) {
 	tests := []struct {
-		name               string
-		driver, key, from_ string
+		name          string
+		driver, from_ string
+		creds         GmailCredentials
 	}{
-		{"unknown driver", "smtp", "k", "a@example.com"},
-		{"empty driver", "", "k", "a@example.com"},
-		{"http without key", DriverHTTP, "", "a@example.com"},
-		{"http without sender", DriverHTTP, "k", ""},
+		{"unknown driver", "smtp", "a@example.com", testGmailCreds},
+		{"removed http driver", "http", "a@example.com", testGmailCreds},
+		{"empty driver", "", "a@example.com", testGmailCreds},
+		{"gmail without credentials", DriverGmail, "a@example.com", GmailCredentials{}},
+		{"gmail without sender", DriverGmail, "", testGmailCreds},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if m, err := New(tt.driver, tt.key, tt.from_); err == nil {
+			if m, err := New(tt.driver, tt.from_, tt.creds); err == nil {
 				t.Fatalf("New accepted invalid input and returned %T", m)
 			}
 		})

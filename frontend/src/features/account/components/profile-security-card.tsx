@@ -34,7 +34,7 @@ export function ProfileSecurityCard() {
   const initials = (user?.username ?? user?.email ?? "?").slice(0, 2).toUpperCase();
 
   return (
-    <section className="flex flex-col rounded-lg border border-border bg-background p-6 shadow-sm">
+    <section className="flex flex-col rounded-lg border border-border bg-background p-4 shadow-sm sm:p-6">
       <h2 className="border-b border-border pb-4 text-lg font-semibold tracking-tight text-foreground">
         Profile &amp; Security
       </h2>
@@ -82,10 +82,12 @@ export function ProfileSecurityCard() {
                     title="Email cannot be changed"
                     className="h-9 w-full cursor-not-allowed rounded-md border border-input bg-muted px-3 pr-9 text-sm text-muted-foreground focus-visible:outline-none"
                   />
-                  <BadgeCheck
-                    aria-hidden="true"
-                    className="absolute right-3 size-4 text-primary"
-                  />
+                  {user?.email_verified ? (
+                    <BadgeCheck
+                      aria-label="Email verified"
+                      className="absolute right-3 size-4 text-primary"
+                    />
+                  ) : null}
                 </div>
               </div>
             </div>

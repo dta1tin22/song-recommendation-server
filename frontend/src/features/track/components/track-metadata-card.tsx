@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 
+import { FavoriteButton } from "@/features/favorites/components/favorite-button";
 import { genreSearchPath } from "@/features/search";
 
 import { findPrimaryRelease } from "../lib/primary-release";
@@ -68,19 +69,22 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
         </div>
       </div>
 
-      <div className="mb-5 min-w-0 text-center md:text-left">
-        <h1
-          className="mb-1 line-clamp-3 text-balance break-words text-[22px] font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]"
-          title={track.title}
-        >
-          {track.title}
-        </h1>
-        <p
-          className="line-clamp-2 break-words text-[15px] font-medium text-muted-foreground [overflow-wrap:anywhere]"
-          title={track.artist_display}
-        >
-          {track.artist_display}
-        </p>
+      <div className="mb-5 flex min-w-0 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h1
+            className="mb-1 line-clamp-3 text-balance break-words text-[22px] font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]"
+            title={track.title}
+          >
+            {track.title}
+          </h1>
+          <p
+            className="line-clamp-2 break-words text-[15px] font-medium text-muted-foreground [overflow-wrap:anywhere]"
+            title={track.artist_display}
+          >
+            {track.artist_display}
+          </p>
+        </div>
+        <FavoriteButton trackId={trackId} />
       </div>
 
       <dl className="mb-6 flex min-w-0 flex-col text-sm">

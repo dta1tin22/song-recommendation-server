@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// VerificationSender mails a newly registered account its verification link. It
+// is implemented by the emailverify feature, which imports auth, not the
+// reverse.
+type VerificationSender interface {
+	SendVerification(ctx context.Context, userID int64, email string) error
+}
+
 // UserRepository is the persistence contract the auth service depends on. It is
 // an interface so handlers/services can be tested against fakes without a
 // database, and so the pgx implementation stays swappable.

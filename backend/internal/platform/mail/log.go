@@ -36,6 +36,12 @@ func (m *LogMailer) SendPasswordReset(_ context.Context, to, link string) error 
 	return nil
 }
 
+// SendEmailVerification prints the verification link, like SendPasswordReset.
+func (m *LogMailer) SendEmailVerification(_ context.Context, to, link string) error {
+	m.logger.Printf("[mail:log] email verification for %s: %s (development only; do not use in production)", maskEmail(to), link)
+	return nil
+}
+
 // maskEmail hides most of the local part of an address so it can appear in
 // logs: "alice@example.com" becomes "a***@example.com". Input that does not
 // look like an address is fully masked rather than echoed.

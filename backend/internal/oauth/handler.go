@@ -249,6 +249,8 @@ func (h *Handler) redirectServiceError(w http.ResponseWriter, r *http.Request, e
 		h.redirectError(w, r, "email_not_verified")
 	case errors.Is(err, ErrAccountConflict):
 		h.redirectError(w, r, "account_conflict")
+	case errors.Is(err, ErrAccountUnverified):
+		h.redirectError(w, r, "account_unverified")
 	case errors.Is(err, ErrAccountDisabled):
 		h.redirectError(w, r, "account_disabled")
 	case errors.Is(err, ErrInvalidState):
@@ -281,6 +283,7 @@ var frontendErrorCodes = []string{
 	"invalid_state",
 	"email_not_verified",
 	"account_conflict",
+	"account_unverified",
 	"account_disabled",
 	errorFailed,
 }

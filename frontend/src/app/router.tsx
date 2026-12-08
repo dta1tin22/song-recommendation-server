@@ -6,9 +6,13 @@ import {
   ForgotPasswordPage,
   LoginPage,
   RequireAuth,
+  RequirePasswordSet,
   ResetPasswordPage,
+  SetPasswordPage,
   SignupPage,
+  VerifyEmailPage,
 } from "@/features/auth";
+import { FavoritesPage } from "@/features/favorites";
 import { GenresPage, SearchPage } from "@/features/search";
 import { RandomTrackPage, TrackPage } from "@/features/track";
 
@@ -23,20 +27,25 @@ function LegacySearchRedirect() {
 export function AppRouter() {
   return (
     <Routes>
-      <Route path={PATHS.home} element={<SearchPage />} />
-      <Route path={PATHS.login} element={<LoginPage />} />
-      <Route path={PATHS.forgotPassword} element={<ForgotPasswordPage />} />
-      <Route path={PATHS.resetPassword} element={<ResetPasswordPage />} />
-      <Route path={PATHS.authCallback} element={<AuthCallbackPage />} />
-      <Route path={PATHS.signup} element={<SignupPage />} />
-      <Route path={PATHS.search} element={<LegacySearchRedirect />} />
-      <Route path={PATHS.genres} element={<GenresPage />} />
-      <Route element={<RequireAuth />}>
-        <Route path={PATHS.account} element={<AccountPage />} />
+      <Route element={<RequirePasswordSet />}>
+        <Route path={PATHS.home} element={<SearchPage />} />
+        <Route path={PATHS.login} element={<LoginPage />} />
+        <Route path={PATHS.forgotPassword} element={<ForgotPasswordPage />} />
+        <Route path={PATHS.resetPassword} element={<ResetPasswordPage />} />
+        <Route path={PATHS.verifyEmail} element={<VerifyEmailPage />} />
+        <Route path={PATHS.authCallback} element={<AuthCallbackPage />} />
+        <Route path={PATHS.setPassword} element={<SetPasswordPage />} />
+        <Route path={PATHS.signup} element={<SignupPage />} />
+        <Route path={PATHS.search} element={<LegacySearchRedirect />} />
+        <Route path={PATHS.genres} element={<GenresPage />} />
+        <Route element={<RequireAuth />}>
+          <Route path={PATHS.account} element={<AccountPage />} />
+          <Route path={PATHS.favorites} element={<FavoritesPage />} />
+        </Route>
+        <Route path={PATHS.track} element={<TrackPage />} />
+        <Route path={PATHS.random} element={<RandomTrackPage />} />
+        <Route path="*" element={<Navigate to={PATHS.home} replace />} />
       </Route>
-      <Route path={PATHS.track} element={<TrackPage />} />
-      <Route path={PATHS.random} element={<RandomTrackPage />} />
-      <Route path="*" element={<Navigate to={PATHS.home} replace />} />
     </Routes>
   );
 }
