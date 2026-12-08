@@ -1,5 +1,5 @@
-// Package mail delivers transactional email (currently only password-reset
-// links). It is a leaf package: it must never import a feature package, so the
+// Package mail delivers transactional email (password-reset and email
+// verification links). It is a leaf package: it must never import a feature package, so the
 // feature that needs a mail depends on the Mailer interface and nothing else.
 package mail
 
@@ -18,4 +18,8 @@ type Mailer interface {
 	// outside the development-only LogMailer, and never include it in an
 	// error value.
 	SendPasswordReset(ctx context.Context, to, link string) error
+
+	// SendEmailVerification delivers the link that confirms a new account's
+	// address. The same secrecy rules apply to link.
+	SendEmailVerification(ctx context.Context, to, link string) error
 }

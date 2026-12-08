@@ -59,12 +59,9 @@ func TestLoadFromValid(t *testing.T) {
 }
 
 func TestLoadFromDerivesSecureCookieFromRedirect(t *testing.T) {
-	env := validEnv()
-	env["GOOGLE_REDIRECT_URL"] = "https://api.example.com/api/v1/auth/google/callback"
 	// An https deployment must not use the log mail driver (see the mail tests).
-	env["MAIL_DRIVER"] = "http"
-	env["MAIL_API_KEY"] = "test-mail-key"
-	env["MAIL_FROM"] = "no-reply@example.com"
+	env := gmailEnv()
+	env["GOOGLE_REDIRECT_URL"] = "https://api.example.com/api/v1/auth/google/callback"
 
 	cfg, err := loadFrom(fakeEnv(env))
 	if err != nil {
@@ -85,24 +82,41 @@ func TestLoadFromMailDefaultsToLogDriver(t *testing.T) {
 	}
 }
 
-func TestLoadFromMailHTTPDriver(t *testing.T) {
+// gmailEnv is a complete Gmail mail configuration.
+func gmailEnv() map[string]string {
 	env := validEnv()
-	env["MAIL_DRIVER"] = " HTTP "
-	env["MAIL_API_KEY"] = " test-mail-key "
-	env["MAIL_FROM"] = "Songs <no-reply@example.com>"
+	env["MAIL_DRIVER"] = "gmail"
+	env["MAIL_FROM"] = "no-reply@example.com"
+	env["GMAIL_CLIENT_ID"] = " gmail-client-id "
+	env["GMAIL_CLIENT_SECRET"] = "gmail-client-secret"
+	env["GMAIL_REFRESH_TOKEN"] = "gmail-refresh-token"
+	return env
+}
 
+func TestLoadFromMailGmailDriver(t *testing.T) {
+	env := gmailEnv()
+	env["MAIL_DRIVER"] = " GMAIL " // case and spaces are ignored
 	cfg, err := loadFrom(fakeEnv(env))
 	if err != nil {
 		t.Fatalf("loadFrom returned error: %v", err)
 	}
-	if cfg.Mail.Driver != MailDriverHTTP {
-		t.Errorf("Mail.Driver = %q, want %q (case and spaces ignored)", cfg.Mail.Driver, MailDriverHTTP)
+	want := MailConfig{
+		Driver:            MailDriverGmail,
+		From:              "no-reply@example.com",
+		GmailClientID:     "gmail-client-id",
+		GmailClientSecret: "gmail-client-secret",
+		GmailRefreshToken: "gmail-refresh-token",
 	}
-	if cfg.Mail.APIKey != "test-mail-key" {
-		t.Errorf("Mail.APIKey = %q, want it trimmed", cfg.Mail.APIKey)
+	if cfg.Mail != want {
+		t.Errorf("Mail = %+v, want %+v", cfg.Mail, want)
 	}
-	if cfg.Mail.From != "Songs <no-reply@example.com>" {
-		t.Errorf("Mail.From = %q", cfg.Mail.From)
+
+	for _, name := range []string{"GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN", "MAIL_FROM"} {
+		env := gmailEnv()
+		delete(env, name)
+		if _, err := loadFrom(fakeEnv(env)); err == nil || !strings.Contains(err.Error(), name+" is not set") {
+			t.Errorf("without %s: error = %v", name, err)
+		}
 	}
 }
 
@@ -118,35 +132,16 @@ func TestLoadFromRejectsInvalidMailSettings(t *testing.T) {
 			wantErr: "invalid MAIL_DRIVER",
 		},
 		{
-			name: "http driver without api key",
-			mutate: func(env map[string]string) {
-				env["MAIL_DRIVER"] = "http"
-				env["MAIL_FROM"] = "no-reply@example.com"
-			},
-			wantErr: "MAIL_API_KEY is not set",
+			name:    "removed http driver",
+			mutate:  func(env map[string]string) { env["MAIL_DRIVER"] = "http" },
+			wantErr: "invalid MAIL_DRIVER",
 		},
 		{
-			name: "http driver with blank api key",
+			name: "gmail driver with malformed sender",
 			mutate: func(env map[string]string) {
-				env["MAIL_DRIVER"] = "http"
-				env["MAIL_API_KEY"] = "   "
-				env["MAIL_FROM"] = "no-reply@example.com"
-			},
-			wantErr: "MAIL_API_KEY is not set",
-		},
-		{
-			name: "http driver without sender",
-			mutate: func(env map[string]string) {
-				env["MAIL_DRIVER"] = "http"
-				env["MAIL_API_KEY"] = "test-mail-key"
-			},
-			wantErr: "MAIL_FROM is not set",
-		},
-		{
-			name: "http driver with malformed sender",
-			mutate: func(env map[string]string) {
-				env["MAIL_DRIVER"] = "http"
-				env["MAIL_API_KEY"] = "test-mail-key"
+				for key, value := range gmailEnv() {
+					env[key] = value
+				}
 				env["MAIL_FROM"] = "not-an-email"
 			},
 			wantErr: "invalid MAIL_FROM",
@@ -219,20 +214,19 @@ func TestLoadFromRejectsInvalidPasswordResetTTL(t *testing.T) {
 	}
 }
 
-// The mail API key is private: a validation failure must never echo it.
-func TestLoadFromDoesNotEchoMailAPIKey(t *testing.T) {
-	const key = "re_super-secret-mail-key"
-	env := validEnv()
-	env["MAIL_DRIVER"] = "http"
-	env["MAIL_API_KEY"] = key
+// The Gmail secrets are private: a validation failure must never echo them.
+func TestLoadFromDoesNotEchoGmailSecrets(t *testing.T) {
+	env := gmailEnv()
+	env["GMAIL_CLIENT_SECRET"] = "super-secret-client"
+	env["GMAIL_REFRESH_TOKEN"] = "super-secret-refresh"
 	env["MAIL_FROM"] = "not-an-email"
 
 	_, err := loadFrom(fakeEnv(env))
 	if err == nil {
 		t.Fatal("loadFrom accepted an invalid sender address")
 	}
-	if strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "super-secret") {
-		t.Errorf("error leaked the mail API key: %q", err)
+	if strings.Contains(err.Error(), "super-secret") {
+		t.Errorf("error leaked a Gmail secret: %q", err)
 	}
 }
 

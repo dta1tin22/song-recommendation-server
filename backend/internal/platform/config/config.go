@@ -63,19 +63,23 @@ type Config struct {
 const (
 	// MailDriverLog writes the message to the application log. Development only.
 	MailDriverLog = "log"
-	// MailDriverHTTP sends the message through an email provider's HTTP API.
-	MailDriverHTTP = "http"
+	// MailDriverGmail sends the message through the Gmail API.
+	MailDriverGmail = "gmail"
 )
 
-// MailConfig describes the mail transport. APIKey is private: it must never be
-// logged, serialized or exposed to the frontend.
+// MailConfig describes the mail transport. GmailClientSecret and
+// GmailRefreshToken are private: they must never be logged, serialized or
+// exposed to the frontend.
 type MailConfig struct {
-	// Driver is MailDriverLog or MailDriverHTTP.
+	// Driver is MailDriverLog or MailDriverGmail.
 	Driver string
-	// APIKey authenticates against the provider. Required for MailDriverHTTP.
-	APIKey string
-	// From is the sender address. Required for MailDriverHTTP.
+	// From is the sender address. Required for MailDriverGmail.
 	From string
+	// The OAuth client and refresh token of the sending account, required for
+	// MailDriverGmail. Unrelated to GoogleConfig, which is for sign-in.
+	GmailClientID     string
+	GmailClientSecret string
+	GmailRefreshToken string
 }
 
 // GoogleConfig is the Google Cloud OAuth client. ClientSecret is private: it
@@ -198,36 +202,55 @@ func passwordResetTTLFromEnv(getenv envGetter) (time.Duration, error) {
 // but an unknown value is an error rather than a silent fallback. Because the
 // log driver prints reset links (credentials) to the log, it is refused when
 // production is signalled by an https deployment; secure carries that signal.
-// The API key's value is never echoed in an error, only its variable name.
+// Secret values are never echoed in an error, only their variable names.
 func mailConfigFromEnv(getenv envGetter, secure bool) (MailConfig, error) {
 	driver := strings.ToLower(strings.TrimSpace(envOr(getenv, "MAIL_DRIVER", MailDriverLog)))
 
 	switch driver {
 	case MailDriverLog:
 		if secure {
-			return MailConfig{}, errors.New("MAIL_DRIVER=log is not allowed when GOOGLE_REDIRECT_URL uses https: it would write password-reset links to the log; set MAIL_DRIVER=http")
+			return MailConfig{}, errors.New("MAIL_DRIVER=log is not allowed when GOOGLE_REDIRECT_URL uses https: it would write password-reset links to the log; set MAIL_DRIVER=gmail")
 		}
 		return MailConfig{Driver: driver}, nil
 
-	case MailDriverHTTP:
-		apiKey := strings.TrimSpace(envOr(getenv, "MAIL_API_KEY", ""))
-		if apiKey == "" {
-			return MailConfig{}, errors.New("MAIL_API_KEY is not set: MAIL_DRIVER=http requires a provider API key")
+	case MailDriverGmail:
+		cfg := MailConfig{Driver: driver}
+		for _, v := range []struct {
+			name string
+			dst  *string
+		}{
+			{"GMAIL_CLIENT_ID", &cfg.GmailClientID},
+			{"GMAIL_CLIENT_SECRET", &cfg.GmailClientSecret},
+			{"GMAIL_REFRESH_TOKEN", &cfg.GmailRefreshToken},
+		} {
+			*v.dst = strings.TrimSpace(envOr(getenv, v.name, ""))
+			if *v.dst == "" {
+				return MailConfig{}, fmt.Errorf("%s is not set: MAIL_DRIVER=gmail requires it", v.name)
+			}
 		}
 
-		from := strings.TrimSpace(envOr(getenv, "MAIL_FROM", ""))
-		if from == "" {
-			return MailConfig{}, errors.New("MAIL_FROM is not set: MAIL_DRIVER=http requires a sender address")
+		from, err := mailFromEnv(getenv)
+		if err != nil {
+			return MailConfig{}, err
 		}
-		if _, err := netmail.ParseAddress(from); err != nil {
-			return MailConfig{}, fmt.Errorf("invalid MAIL_FROM %q: not a valid email address", from)
-		}
-
-		return MailConfig{Driver: driver, APIKey: apiKey, From: from}, nil
+		cfg.From = from
+		return cfg, nil
 
 	default:
-		return MailConfig{}, fmt.Errorf("invalid MAIL_DRIVER %q: must be %q or %q", driver, MailDriverLog, MailDriverHTTP)
+		return MailConfig{}, fmt.Errorf("invalid MAIL_DRIVER %q: must be %q or %q", driver, MailDriverLog, MailDriverGmail)
 	}
+}
+
+// mailFromEnv reads MAIL_FROM, the sender of real email.
+func mailFromEnv(getenv envGetter) (string, error) {
+	from := strings.TrimSpace(envOr(getenv, "MAIL_FROM", ""))
+	if from == "" {
+		return "", errors.New("MAIL_FROM is not set: MAIL_DRIVER=gmail requires a sender address")
+	}
+	if _, err := netmail.ParseAddress(from); err != nil {
+		return "", fmt.Errorf("invalid MAIL_FROM %q: not a valid email address", from)
+	}
+	return from, nil
 }
 
 // googleConfigFromEnv reads the OAuth client. The client secret's value is never

@@ -8,6 +8,8 @@ export type AuthUser = {
   is_active: boolean;
   email_verified: boolean;
   created_at: string;
+  /** False for a Google account without a password. Absent in older stored snapshots. */
+  has_password?: boolean;
 };
 
 /** The payload of POST /api/v1/auth/login and /api/v1/auth/google/exchange. */
@@ -40,6 +42,7 @@ export type GoogleErrorCode =
   | "invalid_state"
   | "email_not_verified"
   | "account_conflict"
+  | "account_unverified"
   | "account_disabled"
   | "invalid_code"
   | "google_failed";

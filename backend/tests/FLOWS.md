@@ -602,16 +602,21 @@ All three are public. The state cookie is the only credential the callback accep
 - The ID token is verified with Google's published keys: signature, `iss`,
   `aud == GOOGLE_CLIENT_ID`, and `exp`. Failures are `google_failed`.
 - The identity key is the `sub` claim, stored as
-  `oauth_accounts.provider_user_id` with `provider = 'google'`. **Email is never used
-  to match an account.**
+  `oauth_accounts.provider_user_id` with `provider = 'google'`. The email is only consulted
+  the first time a `sub` is seen (below).
 - `email_verified` must be `true`; otherwise the login fails with
   `email_not_verified`.
 - An empty `sub` or `email` is treated as an invalid token.
 - A user who matches an existing `sub` is logged in. `is_active = false` yields
   `account_disabled`.
-- A user whose email belongs to an existing local account is **rejected** with
-  `account_conflict`. There is no auto-linking: the password account never proved it
-  owns that address.
+- When the email already belongs to a local account:
+  - email **verified**, and the address is `@gmail.com` or matches the ID token's `hd`
+    (Google Workspace): the Google identity is linked and the user is signed in;
+  - email verified, any other domain: `account_conflict`;
+  - never verified and never signed in (pending registration): it is deleted and a
+    Google account is created;
+  - never verified but already used: `account_unverified`;
+  - deactivated: `account_disabled`. An account holds at most one Google identity.
 - A genuinely new user is created in one transaction: `users` row
   (`role='user'`, `password_hash NULL`, `email_verified=true`, `is_active=true`)
   plus the `oauth_accounts` row.
@@ -643,7 +648,8 @@ They are different on purpose: the redirect cannot carry a JSON body.
 | User cancelled / provider error | `login?error=google_cancelled` | — |
 | Missing/tampered/expired cookie, state mismatch | `login?error=invalid_state` | — |
 | Google reported the email unverified | `login?error=email_not_verified` | — |
-| Email belongs to a local account | `login?error=account_conflict` | — |
+| Verified account owns the email but cannot be linked | `login?error=account_conflict` | — |
+| Used, unverified account owns the email | `login?error=account_unverified` | — |
 | Matched account is inactive | `login?error=account_disabled` | `403 account_disabled` |
 | Code exchange or ID-token verification failed | `login?error=google_failed` | — |
 | Code unknown, expired or reused | — | `401 invalid_code` |
@@ -688,10 +694,11 @@ A signed-out user asks for a link by email, opens it, and chooses a new password
 1. `POST /api/v1/auth/password/forgot` with `{"email": "..."}`.
 2. The API answers `202` with the same body **whether or not the address is
    registered**. Nothing in the response, status or error code reveals an account.
-3. For an active account with a local password, the API stores the SHA-256 of a new
+3. For an active account, the API stores the SHA-256 of a new
    256-bit token (retiring any earlier unused one) and emails
-   `<FRONTEND_URL>/reset-password?token=<raw>`. Google-only and deactivated
-   accounts get no email.
+   `<FRONTEND_URL>/reset-password?token=<raw>`. A Google account without a
+   password gets it too (the link sets its first one); deactivated accounts get
+   no email.
 4. The SPA route `/reset-password` reads the token, removes it from the address
    bar, and asks for a new password.
 5. `POST /api/v1/auth/password/reset` with `{"token": "...", "new_password": "..."}`
@@ -726,6 +733,156 @@ expire, because `RequireAuth` is stateless.
 
 ---
 
+## 4a. First Password for a Google Account
+
+Setting a password is mandatory. Until it is done, the access token is refused
+with `403 password_required` on every protected route except the two password
+routes, and the SPA keeps the user on `/set-password` (they can sign out).
+
+1. The login payload's `user.has_password` is `false`.
+2. `/set-password` sends `POST /api/v1/auth/password/set` with
+   `{"new_password": "..."}` and the bearer token.
+3. The SPA refreshes its tokens, and the account can sign in with Google or with
+   email/username and password.
+
+No email is sent when a Google account is created or from this page. If the
+sign-in is older than 10 minutes, the page offers signing in with Google again.
+
+| Case | Result |
+| --- | --- |
+| Success | `204`; existing sessions stay signed in |
+| Last sign-in older than 10 minutes (a token refresh does not count) | `403 reauthentication_required` |
+| Account already has a password | `409 password_already_set`; nothing is overwritten |
+| New password shorter than 8 or longer than 72 bytes | `400 invalid_input` |
+
+---
+
+## 4g. Email Verification Flow
+
+1. `POST /api/v1/auth/register` creates the account (`email_verified: false`) and mails
+   `FRONTEND_URL/verify-email?token=…` (single-use, 24 hours, only its SHA-256 stored).
+2. `POST /api/v1/auth/login` with the right password answers `403 email_unverified`.
+   A wrong password still answers `401`.
+3. `POST /api/v1/auth/email/verify {token, password}` → `204`. The password is required
+   so that someone registering another person's address cannot have it activated by
+   that person opening the link.
+4. Login works from then on.
+
+- `POST /api/v1/auth/email/resend {username}` always answers `202`.
+- A completed password reset also verifies the email; if it was unverified, the
+  account's API keys are revoked.
+- Registering again with a never-verified, never-used email replaces the pending
+  account. A pending username is released after 24 hours.
+- Accounts created before this rule must verify at their next login (use resend).
+  Sessions they already hold keep working.
+
+## 4c. Similar Tracks Flow
+
+`POST /api/v1/tracks/similar` is public: no JWT and no API key.
+
+| Situation | Response |
+| --- | --- |
+| `seed.trackId` of a track with an embedding | `200`, most similar first, never the seed itself |
+| Seed with metadata only (no `trackId`) | `200 {"tracks":[]}` |
+| Unknown `trackId`, or a track without an embedding | `404 not_found` |
+| `limit` omitted / above 100 | 10 tracks / `400 invalid_input` |
+| More than 120 requests per minute from one address | `429 too_many_requests` |
+
+The search uses the HNSW index with `hnsw.ef_search = 200`, so results are
+approximate. A long `exclude_track_ids` list can leave the page shorter than
+`limit`.
+
+---
+
+## 4d. Search Suggestions Flow
+
+`GET /api/v1/search/suggest?q=&limit=` is public: no JWT and no API key.
+
+| Situation | Response |
+| --- | --- |
+| Every word of `q` is in a title or artist | `200`, exact title, then title prefix, artist prefix, others |
+| Blank or punctuation-only `q` | `200 {"tracks":[]}` |
+| `q` over 100 characters, or `limit` outside 1..20 | `400 invalid_input` |
+| More than 300 requests per minute from one address | `429 too_many_requests` |
+
+`limit` defaults to 8. Diacritics matter: `mi mi` does not find `Mì mì`.
+
+`GET /api/v1/search?q=&limit=&offset=` pages through the same results:
+`{"tracks":[…],"hasMore":bool}`, `limit` 1..50 (default 20), `offset` 0..1000,
+otherwise `400 invalid_input`. It shares the 300-per-minute limit.
+
+`GET /api/v1/tracks/random` answers `{"id":"…"}` for a track that has an
+embedding (`404 not_found` if there is none), with `Cache-Control: no-store`
+and the same rate limit.
+
+---
+
+## 4e. Genre Flow
+
+`GET /api/v1/genres` is public and returns every genre in use with its track
+count. A track belongs to a genre when it is the track's top tag or scores at
+least 0.1 (latest model version), so one track is usually in several genres.
+
+`GET /api/v1/search?genre=` lists a genre's tracks, best score first.
+
+| Situation | Response |
+| --- | --- |
+| `genre` alone | `200`, the whole genre, paged |
+| `genre` and `q` | `200`, members matching every word, still by genre score |
+| `genre` and punctuation-only `q`, or unknown `genre` | `200`, empty list |
+| `genre` over 100 characters | `400 invalid_input` |
+
+---
+
+## 4f. Avatar Flow
+
+`/api/v1/account/avatar` needs a JWT and only ever acts on the caller's own
+picture. `PUT` takes the image file as the whole body; the server stores its own
+JPEG re-encoding of it.
+
+| Situation | Response |
+| --- | --- |
+| `GET` with / without an avatar | `200 image/jpeg` / `404 not_found` |
+| `PUT` JPEG or PNG up to 512x512 | `204` |
+| `PUT` anything else, or more pixels | `400 invalid_input` |
+| `PUT` over 512 KiB | `413 payload_too_large` |
+| 21st `PUT` within an hour | `429 too_many_requests` |
+| `DELETE`, with or without an avatar | `204` |
+
+---
+
+## 4h. Favorites Flow
+
+`/api/v1/favorites` needs a JWT and only ever acts on the caller's own list.
+Apply migration `000012` first.
+
+| Situation | Response |
+| --- | --- |
+| `PUT /{trackId}`, new or already marked | `204` |
+| `PUT` a track that does not exist | `404 not_found` |
+| `PUT` a new track when 500 are marked | `409 favorite_limit_reached` |
+| `DELETE /{trackId}`, marked or not | `204` |
+| `GET /?limit=&offset=` | `200`, newest first, `hasMore` |
+| `GET /ids` | `200`, every marked id |
+| 121st change within a minute | `429 too_many_requests` |
+| `GET /recommendations` with no usable favorite | `200`, empty list |
+| 21st recommendation request within a minute | `429 too_many_requests` |
+
+Recommendations:
+
+1. Up to 10 of the newest 20 favorites that have an embedding become seeds.
+2. Each seed contributes its 50 most similar tracks.
+3. Favorites, and rows showing the same title and artist as one, are dropped. Rows
+   with equal title and artist are merged.
+4. A track scores `1 / (60 + position)` for every list it appears in.
+5. The result takes three tracks by score, then one from a reserved queue holding
+   every seed's first match and then every seed's second, so a style with few
+   favorites is not pushed out. With `limit=50` every seed's first match is included.
+6. `because` is the seed in whose list the track stood highest, and
+   `matchConfidence` is the similarity to that seed.
+
+---
+
 ## 5. Error reference
 
 The body shape is always the same:
@@ -743,11 +900,15 @@ The body shape is always the same:
 | `invalid_reset_token` | 401 | Reset link unknown, used, expired, or its account was deactivated |
 | `invalid_code` | 401 | Google one-time code unknown, expired or already used |
 | `account_disabled` | 403 | Account deactivated before the Google code was exchanged |
-| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, or the hourly password-reset limits |
+| `too_many_requests` | 429 | More than 30 Google-flow requests per minute from one address, 120 similar-track requests per minute, or the hourly password-reset limits |
 | `unauthorized` | 401 | Missing/invalid JWT or API key |
+| `password_required` | 403 | Protected route called by an account that has not set its first password |
+| `reauthentication_required` | 403 | Setting a first password more than 10 minutes after sign-in |
+| `password_already_set` | 409 | Setting a first password on an account that has one |
 | `account_locked` | 423 | Login attempted inside the 15-minute lockout window |
 | `not_found` | 404 | Unknown route, or unknown/foreign/revoked key |
 | `method_not_allowed` | 405 | Route exists, method does not |
+| `favorite_limit_reached` | 409 | Marking a new track when 500 are marked |
 | `username_taken` | 409 | Registration conflict |
 | `email_taken` | 409 | Registration conflict |
 | `payload_too_large` | 413 | Body over the size limit |
@@ -773,8 +934,8 @@ The body shape is always the same:
   `identity.WithUserID`, so handlers stay credential-agnostic.
 - Neither middleware re-checks `users.is_active`. If that changes, it is a behaviour
   change for both credential types and must be reflected here and in the contract.
-- Google accounts are matched by the ID token's `sub`, never by email. The email is
-  only used to *reject* a conflict. There is no auto-linking and no email-based
+- Google accounts are matched by the ID token's `sub`. The email links an account only
+  under the rules in 4.4. There is no other email-based
   account takeover path.
 - The Google flow mints tokens in exactly one place: `Service.ExchangeLoginCode`.
   `LoginWithGoogle` returns a user only, and the one-time code store holds a user ID

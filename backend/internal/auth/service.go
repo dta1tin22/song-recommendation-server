@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log"
 	"net/mail"
 	"strconv"
 	"strings"
@@ -26,6 +27,15 @@ const (
 
 	minPasswordLen = 8
 	maxPasswordLen = 72 // bcrypt only considers the first 72 bytes; reject, never truncate
+
+	// setPasswordMaxLoginAge is how long after signing in a passwordless account
+	// may choose its first password. There is no current password to prove
+	// ownership, so a recent sign-in stands in for it.
+	setPasswordMaxLoginAge = 10 * time.Minute
+
+	// pendingUsernameTTL is how long a never-verified registration keeps its
+	// username reserved. Its email can be registered again at any time.
+	pendingUsernameTTL = 24 * time.Hour
 
 	// refresh_tokens.user_agent and .ip_address column widths. Longer values are
 	// truncated instead of failing the insert: the audit columns are informative,
@@ -85,6 +95,9 @@ type RefreshResult struct {
 type Claims struct {
 	Username string `json:"username"`
 	Role     string `json:"role"`
+	// PasswordRequired marks a Google account that has not chosen its first
+	// password yet. RequireAuth refuses such a token.
+	PasswordRequired bool `json:"pwd_required,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -100,6 +113,15 @@ type Service struct {
 	// account, so a failed login costs roughly the same whether or not the
 	// account is real.
 	dummyHash []byte
+
+	// verification is optional so tests can build a service without mail.
+	verification VerificationSender
+}
+
+// SetVerificationSender wires the mail sent after registration. Call it before
+// the service handles requests.
+func (s *Service) SetVerificationSender(sender VerificationSender) {
+	s.verification = sender
 }
 
 func NewService(repo UserRepository, refresh RefreshTokenRepository, jwtSecret string, tokenTTL, refreshTTL time.Duration, bcryptCost int) *Service {
@@ -155,6 +177,14 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (*User, error)
 		return nil, err
 	}
 
+	// The account exists now: failing the request would make a retry look like a
+	// duplicate. The user can ask for the link again.
+	if s.verification != nil {
+		if err := s.verification.SendVerification(ctx, user.ID, user.Email); err != nil {
+			log.Printf("auth: issue verification link failed: %v", err)
+		}
+	}
+
 	return user, nil
 }
 
@@ -204,6 +234,11 @@ func (s *Service) Login(ctx context.Context, in LoginInput) (*Result, error) {
 	// harmless and keeps this branch's timing identical to a live account.
 	if !user.IsActive {
 		return nil, ErrInvalidCredentials
+	}
+
+	// Checked only after the password, so it cannot be used to probe accounts.
+	if !user.EmailVerified {
+		return nil, ErrEmailUnverified
 	}
 
 	// Mint through the shared seam, so a password login and a Google login
@@ -388,6 +423,54 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, in ChangePas
 	return s.repo.UpdatePassword(ctx, user.ID, string(hash))
 }
 
+// SetPassword gives an account without a local password (Google-only) its first
+// one. A passwordless account can only sign in through Google, so last_login_at
+// is the time of its latest Google sign-in; token refreshes do not move it.
+//
+// Like ChangePassword it leaves refresh tokens alone.
+func (s *Service) SetPassword(ctx context.Context, userID int64, newPassword string) error {
+	user, err := s.repo.GetUserByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, ErrUserNotFound) {
+			return ErrInvalidCredentials
+		}
+		return err
+	}
+	if !user.IsActive {
+		return ErrInvalidCredentials
+	}
+	if user.PasswordHash != "" {
+		return ErrPasswordAlreadySet
+	}
+	if err := validatePassword(newPassword); err != nil {
+		return err
+	}
+
+	hash, err := bcrypt.GenerateFromPassword([]byte(newPassword), s.bcryptCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+
+	written, err := s.repo.SetInitialPassword(ctx, user.ID, string(hash), setPasswordMaxLoginAge)
+	if err != nil {
+		return err
+	}
+	if written {
+		return nil
+	}
+
+	// Nothing was written: either another request set a password first, or the
+	// sign-in is too old.
+	current, err := s.repo.GetUserByID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if current.PasswordHash != "" {
+		return ErrPasswordAlreadySet
+	}
+	return ErrReauthenticationRequired
+}
+
 // issueRefreshToken creates a session row and returns the raw token for the
 // client. Only the hash is persisted.
 func (s *Service) issueRefreshToken(ctx context.Context, userID int64, userAgent, ipAddress string) (string, time.Time, error) {
@@ -427,8 +510,9 @@ func (s *Service) generateToken(user *User) (string, time.Time, error) {
 	}
 
 	claims := Claims{
-		Username: user.Username,
-		Role:     user.Role,
+		Username:         user.Username,
+		Role:             user.Role,
+		PasswordRequired: user.PasswordHash == "",
 		RegisteredClaims: jwt.RegisteredClaims{
 			Subject:   strconv.FormatInt(user.ID, 10),
 			Issuer:    tokenIssuer,

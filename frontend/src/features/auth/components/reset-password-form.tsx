@@ -5,6 +5,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
 import { ApiError, resetPassword } from "@/features/auth/api";
+import { useAuth } from "@/features/auth/auth-context";
 import { PasswordField } from "@/features/auth/components/password-field";
 
 /**
@@ -19,6 +20,7 @@ export function ResetPasswordForm() {
   const [searchParams] = useSearchParams();
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const { signOut } = useAuth();
 
   // The initializer runs for the first render only, so the token survives the
   // URL clean-up below (and StrictMode's double render).
@@ -75,6 +77,8 @@ export function ResetPasswordForm() {
     setSubmitting(true);
     try {
       await resetPassword(token, newPassword);
+      // The server ended every session; drop the local one too.
+      void signOut();
       // Whitelisted flag: the login page shows a fixed notice, nothing from here.
       navigate(`${PATHS.login}?reset=success`, { replace: true });
     } catch (err) {

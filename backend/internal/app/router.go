@@ -5,7 +5,10 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/apikey"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/avatar"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/catalog"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/emailverify"
+	"github.com/dta1tin22/song-recommendation-server/backend/internal/favorite"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/oauth"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/passwordreset"
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/platform/config"
@@ -22,8 +25,11 @@ func NewRouter(
 	apiKeyHandler *apikey.Handler,
 	oauthHandler *oauth.Handler,
 	resetHandler *passwordreset.Handler,
+	verifyHandler *emailverify.Handler,
 	catalogHandler *catalog.Handler,
 	trackHandler *track.Handler,
+	avatarHandler *avatar.Handler,
+	favoriteHandler *favorite.Handler,
 ) *chi.Mux {
 	r := chi.NewRouter()
 	r.Use(requestLogger)
@@ -49,10 +55,13 @@ func NewRouter(
 			// credential, and both endpoints are rate limited.
 			resetHandler.Routes(r)
 
+			// Public for the same reason: an unverified account has no session.
+			verifyHandler.Routes(r)
+
 			// Session-bound endpoints share the subtree but not the public
 			// credentials: exactly one bearer token opens this group.
 			r.Group(func(r chi.Router) {
-				r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+				r.Use(auth.RequireAuthAllowPasswordless([]byte(cfg.JWTSecret)))
 				authHandler.ProtectedRoutes(r)
 			})
 
@@ -63,19 +72,24 @@ func NewRouter(
 			})
 		})
 
-		// Track metadata is public: guests may read it without a JWT or API key.
+		// Track metadata and similar-track lookups are public: guests may use
+		// them without a JWT or API key. The lookup is rate limited.
 		trackHandler.Routes(r)
+		catalogHandler.Routes(r)
+
+		r.Route("/account/avatar", func(r chi.Router) {
+			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+			avatarHandler.Routes(r)
+		})
+
+		r.Route("/favorites", func(r chi.Router) {
+			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
+			favoriteHandler.Routes(r)
+		})
 
 		r.Route("/api-keys", func(r chi.Router) {
 			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
 			apiKeyHandler.Routes(r)
-		})
-
-		// Catalog reads and similar-track lookups are web-user endpoints: one
-		// middleware mount covers the whole catalog domain.
-		r.Group(func(r chi.Router) {
-			r.Use(auth.RequireAuth([]byte(cfg.JWTSecret)))
-			catalogHandler.Routes(r)
 		})
 	})
 

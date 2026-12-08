@@ -10,22 +10,22 @@ import (
 // repeated here instead of imported so this package stays free of any
 // dependency on configuration.
 const (
-	DriverLog  = "log"
-	DriverHTTP = "http"
+	DriverLog   = "log"
+	DriverGmail = "gmail"
 )
 
-// New builds the Mailer for a driver name. apiKey and from are used only by the
-// http driver. An unknown driver is an error, never a silent fallback to
+// New builds the Mailer for a driver name. from and gmail are used only by the
+// gmail driver. An unknown driver is an error, never a silent fallback to
 // logging, so a misconfiguration cannot quietly leak reset links into the log.
-func New(driver, apiKey, from string) (Mailer, error) {
+func New(driver, from string, gmail GmailCredentials) (Mailer, error) {
 	switch driver {
 	case DriverLog:
 		return NewLogMailer(log.Default()), nil
-	case DriverHTTP:
-		if apiKey == "" || from == "" {
-			return nil, fmt.Errorf("mail: driver %q requires an API key and a sender address", driver)
+	case DriverGmail:
+		if gmail.ClientID == "" || gmail.ClientSecret == "" || gmail.RefreshToken == "" || from == "" {
+			return nil, fmt.Errorf("mail: driver %q requires OAuth credentials and a sender address", driver)
 		}
-		return NewHTTPMailer(apiKey, from), nil
+		return NewGmailMailer(gmail, from), nil
 	default:
 		return nil, fmt.Errorf("mail: unknown driver %q", driver)
 	}

@@ -150,21 +150,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const result = await refreshOnce();
 
     // The user signed out (or in) while the rotation was in flight.
-    if (generation !== sessionGeneration) return false;
+    if (generation !== sessionGeneration) return null;
 
     if (!result) {
       clearStoredUser();
       setState(ANONYMOUS);
-      return false;
+      return null;
     }
 
     setState({ accessToken: result.token, user: readStoredUser(), status: "authenticated" });
-    return true;
+    return result.token;
   }, []);
 
+  const markPasswordSet = useCallback(() => {
+    setState((current) => {
+      if (!current.user) return current;
+
+      const user = { ...current.user, has_password: true };
+      writeStoredUser(user);
+      return { ...current, user };
+    });
+    // The current access token still says "password required"; replace it.
+    void refresh();
+  }, [refresh]);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ ...state, signIn, signOut, refresh }),
-    [state, signIn, signOut, refresh],
+    () => ({ ...state, signIn, signOut, refresh, markPasswordSet }),
+    [state, signIn, signOut, refresh, markPasswordSet],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
+import { SearchBox } from "@/features/search";
 
-import { SimilarTracksPlaceholder } from "../components/similar-tracks-placeholder";
+import { SimilarTracksPanel } from "../components/similar-tracks-panel";
+import { StickyColumn } from "../components/sticky-column";
 import { TrackMetadataCard } from "../components/track-metadata-card";
 import { getTrack, TrackRequestError } from "../services/track.service";
 import type { TrackMetadata } from "../types/track.types";
@@ -20,9 +22,30 @@ const TRACK_ID_PATTERN = /^[1-9]\d*$/;
 export function TrackPage() {
   const { id } = useParams<{ id: string }>();
   const isValidId = Boolean(id && TRACK_ID_PATTERN.test(id));
+  const navigate = useNavigate();
+  const { key: locationKey } = useLocation();
+
+  // The page itself scrolls, so opening a track from far down the similar list
+  // would otherwise keep that offset.
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [id]);
 
   return (
-    <div className="mx-auto flex w-full max-w-[1120px] flex-col p-6 lg:h-[calc(100dvh-7rem)] lg:overflow-hidden">
+    <div className="mx-auto flex w-full max-w-[1120px] flex-col p-6">
+      <div className="mb-5">
+        <SearchBox
+          // Remount on every navigation, even to the same track, so the box
+          // comes back empty with its suggestions closed.
+          key={locationKey}
+          initialQuery=""
+          genre=""
+          onSearch={(query) => {
+            if (query) navigate(`${PATHS.home}?${new URLSearchParams({ q: query })}`);
+          }}
+        />
+      </div>
+
       {isValidId && id ? (
         <TrackLoader key={id} id={id} />
       ) : (
@@ -30,7 +53,7 @@ export function TrackPage() {
           title="Track not found"
           message="No track matches this catalog ID."
           action={
-            <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.search}>
+            <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.home}>
               Back to search
             </Link>
           }
@@ -71,16 +94,23 @@ function TrackLoader({ id }: { id: string }) {
     return () => controller.abort();
   }, [id]);
 
-  if (state.status === "loading") {
-    return <LoadingState />;
-  }
-
-  if (state.status === "ready") {
+  // One branch for loading and ready, so the similar-tracks panel stays mounted
+  // and both requests run side by side.
+  if (state.status === "loading" || state.status === "ready") {
     return (
-      <div className="flex min-h-0 flex-1 flex-col gap-6 lg:flex-row">
-        <TrackMetadataCard track={state.track} trackId={id} />
-        <SimilarTracksPlaceholder />
-      </div>
+      <>
+        <Breadcrumb id={id} />
+        <div className="flex flex-col gap-6 md:flex-row md:items-start">
+          <StickyColumn>
+            {state.status === "ready" ? (
+              <TrackMetadataCard track={state.track} trackId={id} />
+            ) : (
+              <LoadingState />
+            )}
+          </StickyColumn>
+          <SimilarTracksPanel trackId={id} />
+        </div>
+      </>
     );
   }
 
@@ -93,7 +123,7 @@ function TrackLoader({ id }: { id: string }) {
           : state.message
       }
       action={
-        <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.search}>
+        <Link className="text-sm font-medium text-primary hover:underline" to={PATHS.home}>
           Back to search
         </Link>
       }
@@ -103,21 +133,30 @@ function TrackLoader({ id }: { id: string }) {
 
 function LoadingState() {
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-6 lg:flex-row">
-      <section className="flex w-full animate-pulse flex-col rounded-lg border border-border bg-background p-6 shadow-sm lg:min-h-0 lg:w-[42%] lg:shrink-0 lg:overflow-y-auto">
-        <div className="mb-5 h-6 w-20 rounded bg-muted" />
-        <div className="mb-6 flex justify-center">
-          <div className="aspect-square w-[250px] max-w-full rounded-md bg-muted" />
-        </div>
-        <div className="mb-3 h-6 w-3/4 rounded bg-muted" />
-        <div className="mb-6 h-4 w-1/2 rounded bg-muted" />
-        <div className="flex flex-col gap-3">
-          {Array.from({ length: 5 }).map((_, index) => (
-            <div key={index} className="h-4 rounded bg-muted" />
-          ))}
-        </div>
-      </section>
-      <SimilarTracksPlaceholder />
+    <section className="flex w-full animate-pulse flex-col rounded-lg border border-border bg-background p-6 shadow-sm">
+      <div className="mb-5 h-6 w-20 rounded bg-muted" />
+      <div className="mb-6 flex justify-center">
+        <div className="aspect-square w-[250px] max-w-full rounded-md bg-muted" />
+      </div>
+      <div className="mb-3 h-6 w-3/4 rounded bg-muted" />
+      <div className="mb-6 h-4 w-1/2 rounded bg-muted" />
+      <div className="flex flex-col gap-3">
+        {Array.from({ length: 5 }).map((_, index) => (
+          <div key={index} className="h-4 rounded bg-muted" />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Breadcrumb({ id }: { id: string }) {
+  return (
+    <div className="mb-5 flex shrink-0 flex-wrap items-center gap-2.5 font-mono text-xs">
+      <span className="font-semibold text-foreground">TRACK</span>
+      <span aria-hidden="true" className="text-muted-foreground/50">/</span>
+      <span className="text-muted-foreground">#{id}</span>
+      <span aria-hidden="true" className="text-muted-foreground/50">/</span>
+      <span className="font-semibold text-primary">CATALOG METADATA</span>
     </div>
   );
 }

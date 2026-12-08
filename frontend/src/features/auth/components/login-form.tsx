@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { ApiError, login } from "@/features/auth/api";
 import { useAuth } from "@/features/auth/auth-context";
 import { GoogleButton } from "@/features/auth/components/google-button";
+import { ResendVerificationButton } from "@/features/auth/components/resend-verification-button";
 import type { GoogleErrorCode } from "@/features/auth/types/auth.types";
 
 const ERROR_MESSAGES: Record<GoogleErrorCode, string> = {
@@ -14,6 +15,8 @@ const ERROR_MESSAGES: Record<GoogleErrorCode, string> = {
   invalid_state: "That sign-in attempt expired. Please try again.",
   email_not_verified: "Google has not verified this email address.",
   account_conflict: "An account with this email already exists. Log in with your password.",
+  account_unverified:
+    "An account with this email is not verified yet. Log in with your password to verify it.",
   account_disabled: "This account has been disabled.",
   invalid_code: "That sign-in link has expired. Please try again.",
   google_failed: "Google sign-in failed. Please try again.",
@@ -35,6 +38,9 @@ export function LoginForm() {
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // The identifier that was refused for being unverified, kept so editing the
+  // field afterwards does not change who a resend is for.
+  const [unverified, setUnverified] = useState<string | null>(null);
   const [searchParams] = useSearchParams();
   const { signIn } = useAuth();
   const navigate = useNavigate();
@@ -44,10 +50,17 @@ export function LoginForm() {
   // Fixed flag set by the reset page. Only the exact value "success" has an
   // effect; the notice text is constant, nothing from the query is echoed.
   const passwordWasReset = searchParams.get("reset") === "success";
+  const emailWasVerified = searchParams.get("verified") === "success";
+  const notice = passwordWasReset
+    ? "Your password has been changed. Log in with the new password."
+    : emailWasVerified
+      ? "Your email is verified. You can log in now."
+      : null;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setUnverified(null);
     setSubmitting(true);
 
     try {
@@ -57,6 +70,9 @@ export function LoginForm() {
     } catch (err) {
       if (err instanceof ApiError && err.code === "account_locked") {
         setError("Too many failed attempts. This account is temporarily locked — try again later.");
+      } else if (err instanceof ApiError && err.code === "email_unverified") {
+        setError("Verify your email before logging in. Check your inbox for the link.");
+        setUnverified(identifier);
       } else if (err instanceof ApiError && err.code === "invalid_credentials") {
         setError("Invalid username/email or password.");
       } else {
@@ -73,12 +89,12 @@ export function LoginForm() {
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">Log In</h1>
       </div>
 
-      {passwordWasReset && !displayError ? (
+      {notice && !displayError ? (
         <p
           role="status"
           className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-foreground"
         >
-          Your password has been changed. Log in with the new password.
+          {notice}
         </p>
       ) : null}
 
@@ -89,6 +105,12 @@ export function LoginForm() {
         >
           {displayError}
         </p>
+      ) : null}
+
+      {unverified ? (
+        <div className="mb-4">
+          <ResendVerificationButton identifier={unverified} />
+        </div>
       ) : null}
 
       <GoogleButton />
@@ -123,7 +145,7 @@ export function LoginForm() {
               Password
             </label>
             <Link
-              className="text-sm font-medium text-primary hover:underline"
+              className="max-sm:-my-2 max-sm:inline-block max-sm:py-2 text-sm font-medium text-primary hover:underline"
               to={PATHS.forgotPassword}
             >
               Forgot password?
@@ -160,7 +182,7 @@ export function LoginForm() {
 
         <div className="flex items-center pt-1">
           <label
-            className="flex cursor-pointer select-none items-center gap-2"
+            className="flex cursor-pointer select-none items-center gap-2 max-sm:py-2"
             htmlFor="remember"
           >
             <input
@@ -186,7 +208,7 @@ export function LoginForm() {
       <div className="mt-6 border-t border-border pt-5 text-center">
         <p className="text-sm text-muted-foreground">
           Don&apos;t have an account?
-          <Link className="ml-1 font-medium text-primary hover:underline" to={PATHS.signup}>
+          <Link className="max-sm:-my-2 max-sm:inline-block max-sm:py-2 ml-1 font-medium text-primary hover:underline" to={PATHS.signup}>
             Sign up
           </Link>
         </p>

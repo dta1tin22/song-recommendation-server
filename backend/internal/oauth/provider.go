@@ -87,6 +87,7 @@ func (p *googleProvider) Exchange(ctx context.Context, code, codeVerifier string
 		Subject       string `json:"sub"`
 		Email         string `json:"email"`
 		EmailVerified bool   `json:"email_verified"`
+		HostedDomain  string `json:"hd"`
 	}
 	if err := idToken.Claims(&claims); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidIDToken, err)
@@ -99,6 +100,7 @@ func (p *googleProvider) Exchange(ctx context.Context, code, codeVerifier string
 		Subject:       claims.Subject,
 		Email:         claims.Email,
 		EmailVerified: claims.EmailVerified,
+		HostedDomain:  claims.HostedDomain,
 	}, nil
 }
 

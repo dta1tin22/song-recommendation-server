@@ -127,7 +127,7 @@ export function ForgotPasswordForm() {
 
       <div className="mt-6 border-t border-border pt-5 text-center">
         <Link
-          className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+          className="inline-flex items-center gap-1 text-sm max-sm:-my-2 max-sm:py-2 font-medium text-primary hover:underline"
           to={PATHS.login}
         >
           <ArrowLeft aria-hidden="true" className="size-4" />

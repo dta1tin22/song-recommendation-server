@@ -7,6 +7,7 @@ import (
 
 	"github.com/dta1tin22/song-recommendation-server/backend/internal/auth"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -60,8 +61,8 @@ func (r *PostgresRepository) GetUserByProvider(ctx context.Context, provider, pr
 	return user, nil
 }
 
-// GetUserByEmail is a conflict check, not a login path: a match means the email
-// already belongs to a local account and the Google login must be rejected.
+// GetUserByEmail finds the local account that owns the address; the service
+// decides whether it may be linked.
 func (r *PostgresRepository) GetUserByEmail(ctx context.Context, email string) (*auth.User, error) {
 	const query = `
 		SELECT ` + auth.UserColumns + `
@@ -105,7 +106,8 @@ func (r *PostgresRepository) GetUserByID(ctx context.Context, id int64) (*auth.U
 //
 // The users INSERT lives here rather than in auth because the transaction spans
 // both tables; it must stay in sync with auth's userColumns/scanUser shape.
-// password_hash is explicitly NULL: Google users never have a local password.
+// password_hash is explicitly NULL: a new Google user has no local password
+// until they choose one through auth.Service.SetPassword.
 func (r *PostgresRepository) CreateUserWithAccount(ctx context.Context, user *auth.User, account *Account) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -152,6 +154,49 @@ func (r *PostgresRepository) CreateUserWithAccount(ctx context.Context, user *au
 		return fmt.Errorf("create oauth user: commit: %w", err)
 	}
 
+	return nil
+}
+
+// LinkAccount re-checks is_active and email_verified in the statement itself.
+func (r *PostgresRepository) LinkAccount(ctx context.Context, account *Account) error {
+	const query = `
+		INSERT INTO oauth_accounts (user_id, provider, provider_user_id, email)
+		SELECT id, $2, $3, $4 FROM users
+		WHERE id = $1 AND is_active AND email_verified
+		RETURNING id, created_at
+	`
+
+	err := r.pool.QueryRow(ctx, query,
+		account.UserID,
+		account.Provider,
+		account.ProviderUserID,
+		account.Email,
+	).Scan(&account.ID, &account.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return mapCreateError(err)
+	}
+	return nil
+}
+
+// DeletePendingUser repeats the "never verified, never used" test in SQL, so a
+// verification that lands first wins.
+func (r *PostgresRepository) DeletePendingUser(ctx context.Context, userID int64) error {
+	const query = `
+		DELETE FROM users
+		WHERE id = $1 AND role = 'user' AND is_active
+		  AND NOT email_verified AND last_login_at IS NULL
+	`
+
+	tag, err := r.pool.Exec(ctx, query, userID)
+	if err != nil {
+		return fmt.Errorf("delete pending user: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrUserNotFound
+	}
 	return nil
 }
 

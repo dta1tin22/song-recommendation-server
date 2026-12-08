@@ -12,6 +12,14 @@ import (
 // fakeRepository records what the service asked for, so the tests assert on the
 // normalized values rather than on the mock catalog's contents.
 type fakeRepository struct {
+	searchQuery string
+	searchLimit int
+	searchCalls int
+
+	searchOffset int
+	searchGenre  string
+	searchResult []catalog.TrackSuggestionDTO
+
 	detail     *catalog.TrackDetailDTO
 	detailErr  error
 	summaries  []catalog.TrackSummaryDTO
@@ -22,6 +30,22 @@ type fakeRepository struct {
 	gotSeed       catalog.TrackSeedInput
 	gotExcludeIDs []int64
 	gotLimit      int
+}
+
+func (f *fakeRepository) SearchTracks(_ context.Context, query, genre string, limit, offset int) ([]catalog.TrackSuggestionDTO, error) {
+	f.searchQuery, f.searchLimit = query, limit
+	f.searchOffset = offset
+	f.searchGenre = genre
+	f.searchCalls++
+	return f.searchResult, nil
+}
+
+func (f *fakeRepository) RandomTrackID(_ context.Context) (int64, error) {
+	return 0, catalog.ErrTrackNotFound
+}
+
+func (f *fakeRepository) ListGenres(_ context.Context) ([]catalog.GenreDTO, error) {
+	return []catalog.GenreDTO{{Name: "Folk, World, & Country---Celtic", TrackCount: 3}, {Name: "Untagged"}}, nil
 }
 
 func (f *fakeRepository) GetTrackDetail(_ context.Context, _ int64) (*catalog.TrackDetailDTO, error) {
@@ -89,7 +113,7 @@ func TestServiceSimilarTracksLimit(t *testing.T) {
 	})
 
 	t.Run("passes valid bounds through", func(t *testing.T) {
-		for _, limit := range []int{1, 50} {
+		for _, limit := range []int{1, 100} {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
@@ -103,7 +127,7 @@ func TestServiceSimilarTracksLimit(t *testing.T) {
 	})
 
 	t.Run("rejects out-of-range values", func(t *testing.T) {
-		for _, limit := range []int{-1, 51, 500} {
+		for _, limit := range []int{-1, 101, 500} {
 			repo := &fakeRepository{}
 			svc := catalog.NewService(repo)
 
@@ -111,7 +135,7 @@ func TestServiceSimilarTracksLimit(t *testing.T) {
 			if !errors.Is(err, catalog.ErrInvalidInput) {
 				t.Errorf("limit %d: error = %v, want ErrInvalidInput", limit, err)
 			}
-			if !strings.Contains(err.Error(), "limit must be between 1 and 50") {
+			if !strings.Contains(err.Error(), "limit must be between 1 and 100") {
 				t.Errorf("limit %d: message = %q, want the limit explanation", limit, err.Error())
 			}
 			if repo.similarCalls != 0 {
@@ -231,5 +255,125 @@ func TestServiceSimilarTracksNormalizesNilResult(t *testing.T) {
 	}
 	if len(tracks) != 0 {
 		t.Errorf("len(tracks) = %d, want 0", len(tracks))
+	}
+}
+
+func TestServiceSuggestTracksNormalizesQuery(t *testing.T) {
+	cases := map[string]string{
+		"  World’s END  ":          "world s end",
+		"Azalea - xi":              "azalea xi",
+		"ｉｓｏｐｈｏｔｅ":                 "isophote",
+		"Weiß Mì":                  "weiss mì",
+		"a b c d e f g h i j":      "a b c d e f g h",
+		"ALLNIGHT_DANCER (Remix)!": "allnight_dancer remix",
+	}
+	for input, want := range cases {
+		repo := &fakeRepository{}
+		got, err := catalog.NewService(repo).SuggestTracks(context.Background(), input, 0)
+		if err != nil {
+			t.Fatalf("SuggestTracks(%q): %v", input, err)
+		}
+		if repo.searchQuery != want || repo.searchLimit != 8 {
+			t.Errorf("SuggestTracks(%q) searched (%q, %d), want (%q, 8)", input, repo.searchQuery, repo.searchLimit, want)
+		}
+		if got == nil {
+			t.Errorf("SuggestTracks(%q) = nil, want an empty slice", input)
+		}
+	}
+}
+
+func TestServiceSuggestTracksSkipsRepository(t *testing.T) {
+	for _, input := range []string{"", "   ", "♥×♥"} {
+		repo := &fakeRepository{}
+		got, err := catalog.NewService(repo).SuggestTracks(context.Background(), input, 0)
+		if err != nil || got == nil || len(got) != 0 || repo.searchCalls != 0 {
+			t.Errorf("SuggestTracks(%q) = (%v, %v), calls = %d", input, got, err, repo.searchCalls)
+		}
+	}
+}
+
+func TestServiceSuggestTracksRejectsBadInput(t *testing.T) {
+	svc := catalog.NewService(&fakeRepository{})
+	for name, call := range map[string]struct {
+		query string
+		limit int
+	}{
+		"negative limit": {"a", -1},
+		"limit too big":  {"a", 21},
+		"query too long": {strings.Repeat("a", 101), 0},
+	} {
+		if _, err := svc.SuggestTracks(context.Background(), call.query, call.limit); !errors.Is(err, catalog.ErrInvalidInput) {
+			t.Errorf("%s: error = %v, want ErrInvalidInput", name, err)
+		}
+	}
+}
+
+func TestServiceSearchTracksPaging(t *testing.T) {
+	for name, tc := range map[string]struct {
+		found, offset, wantLen int
+		wantMore               bool
+	}{
+		"further page":    {found: 3, offset: 4, wantLen: 2, wantMore: true},
+		"last page":       {found: 2, offset: 4, wantLen: 2, wantMore: false},
+		"at offset limit": {found: 3, offset: 1000, wantLen: 2, wantMore: false},
+	} {
+		repo := &fakeRepository{searchResult: make([]catalog.TrackSuggestionDTO, tc.found)}
+		got, more, err := catalog.NewService(repo).SearchTracks(context.Background(), "a", "", 2, tc.offset)
+		if err != nil || len(got) != tc.wantLen || more != tc.wantMore {
+			t.Errorf("%s: got %d tracks, more=%v, err=%v", name, len(got), more, err)
+		}
+		if repo.searchLimit != 3 || repo.searchOffset != tc.offset {
+			t.Errorf("%s: repository got limit %d offset %d", name, repo.searchLimit, repo.searchOffset)
+		}
+	}
+}
+
+func TestServiceSearchTracksRejectsBadPage(t *testing.T) {
+	svc := catalog.NewService(&fakeRepository{})
+	for _, page := range [][2]int{{-1, 0}, {51, 0}, {1, -1}, {1, 1001}} {
+		if _, _, err := svc.SearchTracks(context.Background(), "a", "", page[0], page[1]); !errors.Is(err, catalog.ErrInvalidInput) {
+			t.Errorf("limit %d offset %d: error = %v, want ErrInvalidInput", page[0], page[1], err)
+		}
+	}
+}
+
+func TestServiceListGenresSplitsNames(t *testing.T) {
+	got, err := catalog.NewService(&fakeRepository{}).ListGenres(context.Background())
+	if err != nil || len(got) != 2 {
+		t.Fatalf("ListGenres = %v, %v", got, err)
+	}
+	if got[0].Group != "Folk, World, & Country" || got[0].Label != "Celtic" || got[0].TrackCount != 3 {
+		t.Errorf("first genre = %+v", got[0])
+	}
+	if got[1].Group != "Other" || got[1].Label != "Untagged" {
+		t.Errorf("genre without separator = %+v", got[1])
+	}
+}
+
+func TestServiceSearchTracksByGenre(t *testing.T) {
+	const genre = "Electronic---House"
+	for name, tc := range map[string]struct {
+		query, wantQuery string
+		wantCalls        int
+	}{
+		"genre alone":       {query: "", wantQuery: "", wantCalls: 1},
+		"genre and words":   {query: "Night!", wantQuery: "night", wantCalls: 1},
+		"unsearchable text": {query: "♥×♥", wantCalls: 0},
+	} {
+		repo := &fakeRepository{}
+		if _, _, err := catalog.NewService(repo).SearchTracks(context.Background(), tc.query, genre, 0, 0); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if repo.searchCalls != tc.wantCalls || repo.searchQuery != tc.wantQuery {
+			t.Errorf("%s: calls=%d query=%q", name, repo.searchCalls, repo.searchQuery)
+		}
+		if tc.wantCalls == 1 && repo.searchGenre != genre {
+			t.Errorf("%s: genre = %q", name, repo.searchGenre)
+		}
+	}
+
+	_, _, err := catalog.NewService(&fakeRepository{}).SearchTracks(context.Background(), "", strings.Repeat("a", 101), 0, 0)
+	if !errors.Is(err, catalog.ErrInvalidInput) {
+		t.Errorf("long genre: error = %v, want ErrInvalidInput", err)
 	}
 }

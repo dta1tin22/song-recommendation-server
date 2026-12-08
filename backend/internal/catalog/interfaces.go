@@ -22,4 +22,21 @@ type Repository interface {
 	// limit before calling, and the caller uses exclusion to avoid repeating
 	// tracks across pages. An empty result is an empty slice, never nil.
 	GetSimilarTracks(ctx context.Context, seed TrackSeedInput, excludeIDs []int64, limit int) ([]TrackSummaryDTO, error)
+
+	// ListGenres returns every genre that has at least one member track, ordered
+	// by name, with Name and TrackCount set.
+	ListGenres(ctx context.Context) ([]GenreDTO, error)
+
+	// RandomTrackID returns the id of one track that has an embedding, so that
+	// similar tracks can be listed for it. ErrTrackNotFound means there is none.
+	RandomTrackID(ctx context.Context) (int64, error)
+
+	// SearchTracks returns up to limit tracks, after skipping offset, in which every word of query
+	// appears in the title or the artist, best match first. query is already
+	// normalized and non-empty. Tracks that would display identically are
+	// returned once.
+	//
+	// A non-empty genre keeps only that genre's members, ordered by its score
+	// instead; query may then be empty.
+	SearchTracks(ctx context.Context, query, genre string, limit, offset int) ([]TrackSuggestionDTO, error)
 }

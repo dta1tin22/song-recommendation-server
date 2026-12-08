@@ -129,3 +129,13 @@
     @apply font-mono;
     }
 }
+
+/* iOS Safari zooms the page when a focused field is under 16px. Unlayered so it
+   wins over the text-sm utility on the fields. */
+@media (width < 40rem) {
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}

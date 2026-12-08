@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router";
+
+import { FavoriteButton } from "@/features/favorites/components/favorite-button";
+import { genreSearchPath } from "@/features/search";
 
 import { findPrimaryRelease } from "../lib/primary-release";
 import { getStreamingLinks } from "../lib/streaming-platforms";
@@ -48,7 +52,7 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
   ];
 
   return (
-    <section className="flex w-full min-w-0 flex-col rounded-lg border border-border bg-background p-6 shadow-sm lg:min-h-0 lg:w-[42%] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain">
+    <section className="flex w-full min-w-0 flex-col rounded-lg border border-border bg-background p-6 shadow-sm">
       <div className="mb-5 flex items-center justify-between">
         <span className="rounded border border-primary/20 bg-primary/10 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-primary">
           Track
@@ -65,19 +69,22 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
         </div>
       </div>
 
-      <div className="mb-5 min-w-0 text-center lg:text-left">
-        <h1
-          className="mb-1 line-clamp-3 text-balance break-words text-[22px] font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]"
-          title={track.title}
-        >
-          {track.title}
-        </h1>
-        <p
-          className="line-clamp-2 break-words text-[15px] font-medium text-muted-foreground [overflow-wrap:anywhere]"
-          title={track.artist_display}
-        >
-          {track.artist_display}
-        </p>
+      <div className="mb-5 flex min-w-0 items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h1
+            className="mb-1 line-clamp-3 text-balance break-words text-[22px] font-bold leading-tight tracking-tight text-foreground [overflow-wrap:anywhere]"
+            title={track.title}
+          >
+            {track.title}
+          </h1>
+          <p
+            className="line-clamp-2 break-words text-[15px] font-medium text-muted-foreground [overflow-wrap:anywhere]"
+            title={track.artist_display}
+          >
+            {track.artist_display}
+          </p>
+        </div>
+        <FavoriteButton trackId={trackId} />
       </div>
 
       <dl className="mb-6 flex min-w-0 flex-col text-sm">
@@ -106,14 +113,15 @@ export function TrackMetadataCard({ track, trackId }: TrackMetadataCardProps) {
             {track.genres.slice(0, 5).map((genre) => (
               <div
                 key={`${genre.rank}-${genre.genre}`}
-                className="flex min-w-0 items-center justify-between gap-4 py-2"
+                className="flex min-w-0 items-center justify-between gap-4 py-2 max-sm:py-0"
               >
-                <span
-                  className="min-w-0 flex-1 break-words text-foreground [overflow-wrap:anywhere]"
-                  title={genre.genre}
+                <Link
+                  className="min-w-0 flex-1 break-words text-foreground max-sm:py-2.5 [overflow-wrap:anywhere] hover:text-primary hover:underline"
+                  title={`Show ${genre.genre} tracks`}
+                  to={genreSearchPath(genre.genre)}
                 >
                   {genre.genre}
-                </span>
+                </Link>
                 <span className="shrink-0 font-mono font-medium tabular-nums text-primary">
                   {formatScore(genre.score)}
                 </span>

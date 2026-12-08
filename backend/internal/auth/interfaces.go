@@ -5,6 +5,13 @@ import (
 	"time"
 )
 
+// VerificationSender mails a newly registered account its verification link. It
+// is implemented by the emailverify feature, which imports auth, not the
+// reverse.
+type VerificationSender interface {
+	SendVerification(ctx context.Context, userID int64, email string) error
+}
+
 // UserRepository is the persistence contract the auth service depends on. It is
 // an interface so handlers/services can be tested against fakes without a
 // database, and so the pgx implementation stays swappable.
@@ -27,6 +34,11 @@ type UserRepository interface {
 	// UpdatePassword replaces the stored hash and clears the throttle state.
 	// It returns ErrUserNotFound when the row no longer exists.
 	UpdatePassword(ctx context.Context, userID int64, passwordHash string) error
+
+	// SetInitialPassword stores a hash only when the account is active, has no
+	// password yet and last signed in within maxLoginAge, and clears the
+	// throttle state. It reports whether the row was written.
+	SetInitialPassword(ctx context.Context, userID int64, passwordHash string, maxLoginAge time.Duration) (bool, error)
 }
 
 // RefreshTokenRepository is the persistence contract for refresh-token sessions.

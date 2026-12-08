@@ -12,8 +12,8 @@ info:
     - **JWT** — `POST /api/v1/auth/login` issues an HS256 JWT (with a unique
       `jti`, so every access token is distinct even when two are minted in the
       same second) plus a long-lived refresh token. Send it as
-      `Authorization: Bearer <token>`; every `/api/v1/api-keys`
-      operation requires it. Track metadata (`GET /api/v1/tracks/{id}`) is
+      `Authorization: Bearer <token>`; every `/api/v1/api-keys` and
+      `/api/v1/favorites` operation requires it. Track metadata (`GET /api/v1/tracks/{id}`) is
       public and needs no credential.
     - **API key** — an opaque `mk_…` secret created by
       `POST /api/v1/api-keys`, sent as `X-API-Key: mk_…`. This is the credential
@@ -47,8 +47,8 @@ info:
       names are snake_case. `releases` comes from `track_release_cover_art` and
       exposes only release title, artist and MBID; cached cover-art data is not
       returned.
-    - `POST /api/v1/tracks/similar` requires a JWT. Its response IDs are JSON
-      strings (`"1"`), because a 64-bit integer cannot be represented losslessly
+    - `POST /api/v1/tracks/similar` is public and rate limited. Its response IDs
+      are JSON strings (`"1"`), because a 64-bit integer cannot be represented losslessly
       in JavaScript. Request IDs (the seed and `exclude_track_ids`) are JSON
       numbers.
     - `matchConfidence` is a recommendation-layer score with no database column.
@@ -89,12 +89,16 @@ tags:
     description: Registration, login, refresh-token rotation and logout.
   - name: Google OAuth
     description: Browser-based Google sign-in that produces the same session as `/login`.
+  - name: Account
+    description: The signed-in user's avatar.
+  - name: Favorites
+    description: The signed-in user's marked tracks and recommendations from them.
   - name: API Keys
     description: Create, list and revoke API keys for the authenticated user.
   - name: Tracks
     description: Public track metadata.
   - name: Catalog
-    description: Authenticated similar-track lookups backed by PostgreSQL.
+    description: Public search suggestions and similar-track lookups backed by PostgreSQL.
 
 servers:
   - url: http://localhost:8080
@@ -113,6 +117,11 @@ paths:
         request body is rejected as an unknown field.
 
         The password is hashed with bcrypt and never returned.
+
+        A verification link is emailed to the address; the account cannot log in
+        until it is used. Registering again with an address that was never
+        verified or used replaces that pending account instead of returning
+        `email_taken`.
       requestBody:
         required: true
         description: |
@@ -257,6 +266,9 @@ paths:
 
         The `username` field accepts either a username or an email address. The
         field name is kept for compatibility; there is no separate email field.
+
+        An account must have a verified email: with the correct password but an
+        unverified address the answer is `403 email_unverified`.
       requestBody:
         required: true
         description: |
@@ -338,6 +350,14 @@ paths:
                     error:
                       code: invalid_credentials
                       message: invalid username or password
+        '403':
+          description: |
+            `email_unverified` — the password is correct but the email has not
+            been verified yet.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '423':
           description: |
             The account is inside its lockout window after five consecutive
@@ -383,6 +403,92 @@ paths:
                     error:
                       code: internal_error
                       message: internal server error
+
+  /api/v1/auth/email/verify:
+    post:
+      tags:
+        - Auth
+      summary: Verify the email of a new account
+      operationId: verifyEmail
+      description: |
+        Public. Takes the single-use token from the emailed link
+        (`FRONTEND_URL/verify-email?token=…`, valid 24 hours) together with the
+        account password. A wrong password does not spend the link. Limited to
+        30 requests per hour per client address and 10 per token.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token, password]
+              properties:
+                token:
+                  type: string
+                password:
+                  type: string
+      responses:
+        '204':
+          description: Verified. The user can now log in.
+        '400':
+          description: '`invalid_body` or `invalid_input`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: |
+            `invalid_verification_token` (unknown, used, expired or deactivated
+            account) or `invalid_credentials` (wrong password).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: '`too_many_requests`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/auth/email/resend:
+    post:
+      tags:
+        - Auth
+      summary: Send a new verification link
+      operationId: resendVerification
+      description: |
+        Public. A well-formed request always answers `202`, whether or not such
+        an account exists. A new link retires the earlier one. Limited to 5
+        requests per hour per identifier and 20 per client address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [username]
+              properties:
+                username:
+                  type: string
+                  description: Username or email address.
+      responses:
+        '202':
+          description: Accepted.
+        '400':
+          description: '`invalid_body` or `invalid_input`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: '`too_many_requests`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/v1/auth/refresh:
     post:
@@ -557,6 +663,67 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/auth/password/set:
+    post:
+      tags:
+        - Auth
+      summary: Set the first password of a Google-only account
+      operationId: setPassword
+      description: |
+        For an account with `has_password: false`. There is no current password
+        to check, so the account must have signed in within the last 10 minutes;
+        refreshing a token does not count. An existing password is never
+        overwritten. No tokens are minted or revoked.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+                - new_password
+              properties:
+                new_password:
+                  type: string
+                  format: password
+                  description: 8 to 72 bytes.
+      responses:
+        '204':
+          description: The password was set. No body is sent.
+        '400':
+          description: '`invalid_body` or `invalid_input`.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: '`unauthorized`, or `invalid_credentials` for a deleted or inactive account.'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: The last sign-in is too old (`reauthentication_required`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The account already has a password (`password_already_set`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /api/v1/auth/password/forgot:
     post:
       tags:
@@ -564,15 +731,16 @@ paths:
       summary: Email a password-reset link
       operationId: requestPasswordReset
       description: |
-        Starts "forgot password". When the address belongs to an active account
-        that has a local password, a single-use link is emailed:
+        Starts "forgot password". When the address belongs to an active account,
+        a single-use link is emailed:
         `<FRONTEND_URL>/reset-password?token=...`. The link expires after
         `PASSWORD_RESET_TTL_MINUTES` (default 30). Requesting another link retires
         the previous one.
 
         A well-formed request always answers `202` with the same body, whether or
         not the address is registered, so the endpoint cannot be used to find out
-        which emails have accounts. Google-only accounts receive no link.
+        which emails have accounts. A Google account without a password also gets
+        a link; using it sets its first password.
 
         Public; no bearer token. Limited to 5 requests per address and 20 per
         client address per hour.
@@ -791,7 +959,8 @@ paths:
         | `google_cancelled` | Google returned an `error` parameter (for example `access_denied`) |
         | `invalid_state` | Cookie missing, tampered, expired, or `state` mismatch |
         | `email_not_verified` | Google reported the email as unverified |
-        | `account_conflict` | The email already belongs to a password account |
+        | `account_conflict` | A verified account owns the email but it cannot be linked |
+        | `account_unverified` | A used account owns the email and never verified it |
         | `account_disabled` | The matched account has `is_active = false` |
         | `google_failed` | Code exchange, ID-token verification, or any other failure |
       parameters:
@@ -964,6 +1133,366 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: Unexpected server or database failure. Details are logged, not returned.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/account/avatar:
+    get:
+      tags:
+        - Account
+      summary: Get your avatar
+      description: Returns the caller's own picture. Never cached.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: The stored picture.
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "No avatar yet (`not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    put:
+      tags:
+        - Account
+      summary: Upload or replace your avatar
+      description: The server re-encodes the image as JPEG. At most 20 uploads per hour per user.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        description: The image file itself, at most 512 KiB and 512x512 pixels.
+        content:
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/png:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '204':
+          description: Saved.
+        '400':
+          description: "Not a readable JPEG or PNG, or over 512x512 pixels (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: "Body over 512 KiB (`payload_too_large`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "Upload limit exceeded (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+        - Account
+      summary: Remove your avatar
+      description: Succeeds when there is no avatar.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Removed.
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/favorites:
+    get:
+      tags:
+        - Favorites
+      summary: List your favorites
+      description: Newest first. Never cached.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 500
+            default: 0
+      responses:
+        '200':
+          description: One page of favorites.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteListResponse'
+        '400':
+          description: "A query parameter is out of range (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The account has not set its first password (`password_required`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/favorites/ids:
+    get:
+      tags:
+        - Favorites
+      summary: List the ids of your favorites
+      description: All of them, so a client can show which tracks are marked.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Every marked track id.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteIdsResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The account has not set its first password (`password_required`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/favorites/recommendations:
+    get:
+      tags:
+        - Favorites
+      summary: Recommend tracks from your favorites
+      description: "Up to 10 of the newest 20 favorites that have an embedding are compared. Favorites are never returned. At most 20 requests per minute."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 50
+      responses:
+        '200':
+          description: Possibly empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecommendationsResponse'
+        '400':
+          description: "A query parameter is out of range (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The account has not set its first password (`password_required`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "More than 20 requests per minute (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/favorites/{trackId}:
+    put:
+      tags:
+        - Favorites
+      summary: Mark a track as a favorite
+      description: Succeeds when the track is already marked. A user holds at most 500.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: trackId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Marked.
+        '400':
+          description: "The track id is not an integer (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The account has not set its first password (`password_required`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: "No such track (`not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: "The list already holds 500 tracks (`favorite_limit_reached`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "More than 120 changes per minute (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+    delete:
+      tags:
+        - Favorites
+      summary: Remove a favorite
+      description: Succeeds when the track is not marked.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: trackId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '204':
+          description: Removed.
+        '400':
+          description: "The track id is not an integer (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: "Missing or invalid access token (`unauthorized`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: "The account has not set its first password (`password_required`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "More than 120 changes per minute (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
           content:
             application/json:
               schema:
@@ -1188,7 +1717,12 @@ paths:
         ordered by cosine distance to the seed's vector (ascending, i.e. most
         similar first) and `matchConfidence` is `1 - distance`. Candidates are
         ranked within the seed's embedding model version. `exclude_track_ids`,
-        the seed's own `trackId` and `limit` are all honored.
+        the seed's own `trackId` and `limit` are all honored. The search uses an
+        approximate (HNSW) index, so a few of the true nearest tracks can be
+        missed, and a long `exclude_track_ids` list can leave the page short.
+
+        No credential is needed. Each client address may make 120 requests per
+        minute.
 
         Only a seed carrying a `trackId` can be ranked: embeddings are indexed
         per track, so a metadata-only seed returns an empty page. A `trackId`
@@ -1202,8 +1736,7 @@ paths:
         `/api/v1/tracks/similar` is answered as a track-metadata lookup for the
         literal id `similar` and returns `404 not_found`; the other unsupported
         methods return `405 method_not_allowed`.
-      security:
-        - bearerAuth: []
+      security: []
       requestBody:
         required: true
         description: |
@@ -1262,7 +1795,7 @@ paths:
             - `invalid_body` — not a single valid JSON object, an unknown field,
               a field with the wrong type, an empty body, or a body over 1 MiB.
             - `invalid_input` — `seed` is missing or identifies no track;
-              `limit` is outside 1-50; `exclude_track_ids` has more than 200
+              `limit` is outside 1-100; `exclude_track_ids` has more than 200
               entries.
           content:
             application/json:
@@ -1280,9 +1813,7 @@ paths:
                   value:
                     error:
                       code: invalid_input
-                      message: limit must be between 1 and 50
-        '401':
-          $ref: '#/components/responses/Unauthorized'
+                      message: limit must be between 1 and 100
         '404':
           $ref: '#/components/responses/NotFound'
         '405':
@@ -1299,6 +1830,18 @@ paths:
                     error:
                       code: payload_too_large
                       message: request body is too large
+        '429':
+          description: More than 120 requests in a minute from one client address.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                tooManyRequests:
+                  value:
+                    error:
+                      code: too_many_requests
+                      message: too many requests, try again later
         '500':
           description: Unexpected server or database failure. Details are logged, not returned.
           content:
@@ -1311,6 +1854,220 @@ paths:
                     error:
                       code: internal_error
                       message: internal server error
+
+  /api/v1/genres:
+    get:
+      tags:
+        - Catalog
+      summary: List genres
+      description: |
+        Public. Every genre with at least one member, ordered by name. A track
+        belongs to a genre when it is the track's top tag or scores at least
+        0.1, using the track's latest model version. `trackCount` counts tracks
+        with the same title and artist once. Cacheable for 5 minutes. Shares the
+        search rate limit.
+      security: []
+      responses:
+        '200':
+          description: Genres in use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - genres
+                properties:
+                  genres:
+                    type: array
+                    items:
+                      type: object
+                      required:
+                        - name
+                        - group
+                        - label
+                        - trackCount
+                      properties:
+                        name:
+                          type: string
+                          example: Electronic---House
+                        group:
+                          type: string
+                          example: Electronic
+                        label:
+                          type: string
+                          example: House
+                        trackCount:
+                          type: integer
+        '429':
+          description: "Search rate limit exceeded (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/search:
+    get:
+      tags:
+        - Catalog
+      summary: Paged track search
+      description: |
+        Public. Same matching and order as `/api/v1/search/suggest`, one page at
+        a time. The two endpoints share one rate limit.
+
+        With `genre`, only that genre's members are listed, best genre score
+        first, and `q` is optional. An unknown genre gives an empty list.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          schema:
+            type: string
+            maxLength: 100
+        - name: genre
+          in: query
+          description: A `name` from `/api/v1/genres`.
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 1000
+            default: 0
+      responses:
+        '200':
+          description: One page of matching tracks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchTracksResponse'
+        '400':
+          description: "`q`, `genre`, `limit` or `offset` out of range (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "More than 300 search requests in a minute from one client address (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/search/suggest:
+    get:
+      tags:
+        - Catalog
+      summary: Search-box suggestions
+      description: |
+        Public. Returns tracks in which every word of `q` appears in the title
+        or the artist. Matching ignores case, punctuation and full-width forms,
+        but not diacritics. Order: exact title, title prefix, artist prefix,
+        then other matches. Tracks with the same title and artist appear once.
+        Only the first 8 words are used.
+      security: []
+      parameters:
+        - name: q
+          in: query
+          description: Search text. Blank or punctuation-only returns an empty list.
+          schema:
+            type: string
+            maxLength: 100
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 8
+      responses:
+        '200':
+          description: Matching tracks, best first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestTracksResponse'
+        '400':
+          description: "`q` longer than 100 characters, or `limit` outside 1 to 20 (`invalid_input`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: More than 300 requests in a minute from one client address (`too_many_requests`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: Unexpected server or database failure (`internal_error`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/tracks/random:
+    get:
+      tags:
+        - Catalog
+      summary: Pick a random track
+      description: |
+        Public. Returns the id of one track that has an embedding, chosen
+        uniformly. Sent with `Cache-Control: no-store`. Shares the search rate
+        limit.
+      security: []
+      responses:
+        '200':
+          description: The chosen track.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                properties:
+                  id:
+                    type: string
+                    example: '42'
+        '404':
+          description: "The catalog has no track with an embedding (`not_found`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: "Search rate limit exceeded (`too_many_requests`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: "Unexpected server or database failure (`internal_error`)."
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/v1/tracks/{id}:
     get:
@@ -1462,6 +2219,11 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: |
+        A token of an account that has no password yet (`has_password: false`)
+        is refused with `403 password_required` everywhere except
+        `/api/v1/auth/password` and `/api/v1/auth/password/set`. After setting a
+        password, refresh to get a token without this restriction.
+
         HS256 JWT issued by `POST /api/v1/auth/login`. Required by every
         `/api/v1/api-keys` operation; track metadata is public and does not use
         it. The server validates the signature, algorithm, issuer and
@@ -1716,6 +2478,7 @@ components:
         - is_active
         - email_verified
         - created_at
+        - has_password
       properties:
         id:
           type: integer
@@ -1751,6 +2514,10 @@ components:
           format: date-time
           readOnly: true
           example: '2026-11-17T04:02:23.017285+07:00'
+        has_password:
+          type: boolean
+          description: '`false` for a Google account, which has no local password.'
+          example: true
 
     CreateAPIKeyRequest:
       type: object
@@ -2110,11 +2877,11 @@ components:
         limit:
           type: integer
           minimum: 1
-          maximum: 50
+          maximum: 100
           default: 10
           description: |
             Maximum number of tracks to return. Omitted or `0` means the default
-            of 10; values above 50 are rejected rather than clamped.
+            of 10; values above 100 are rejected rather than clamped.
           example: 2
 
     SimilarTracksResponse:
@@ -2129,6 +2896,106 @@ components:
             excluded.
           items:
             $ref: '#/components/schemas/TrackSummary'
+
+    SuggestTracksResponse:
+      type: object
+      required:
+        - tracks
+      properties:
+        tracks:
+          type: array
+          description: Never null.
+          items:
+            $ref: '#/components/schemas/TrackSuggestion'
+
+    SearchTracksResponse:
+      type: object
+      required:
+        - tracks
+        - hasMore
+      properties:
+        tracks:
+          type: array
+          description: Never null.
+          items:
+            $ref: '#/components/schemas/TrackSuggestion'
+        hasMore:
+          type: boolean
+          description: Whether the next offset has results and is still allowed.
+
+    TrackSuggestion:
+      type: object
+      required:
+        - id
+        - title
+        - artistDisplay
+      properties:
+        id:
+          type: string
+          example: '42'
+        title:
+          type: string
+        artistDisplay:
+          type: string
+
+    FavoriteTrack:
+      type: object
+      required: [id, title, artistDisplay]
+      properties:
+        id:
+          type: string
+          example: "12"
+        title:
+          type: string
+        artistDisplay:
+          type: string
+
+    FavoriteListResponse:
+      type: object
+      required: [tracks, hasMore]
+      properties:
+        tracks:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/FavoriteTrack'
+              - type: object
+                required: [favoritedAt]
+                properties:
+                  favoritedAt:
+                    type: string
+                    format: date-time
+        hasMore:
+          type: boolean
+
+    FavoriteIdsResponse:
+      type: object
+      required: [ids]
+      properties:
+        ids:
+          type: array
+          items:
+            type: string
+
+    RecommendationsResponse:
+      type: object
+      required: [tracks]
+      properties:
+        tracks:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/FavoriteTrack'
+              - type: object
+                required: [matchConfidence, because]
+                properties:
+                  matchConfidence:
+                    type: number
+                    minimum: 0
+                    maximum: 1
+                    description: Similarity to the favorite named in `because`.
+                  because:
+                    $ref: '#/components/schemas/FavoriteTrack'
 
     ErrorResponse:
       type: object
@@ -2154,6 +3021,8 @@ components:
             - email_taken
             - invalid_credentials
             - account_locked
+            - email_unverified
+            - invalid_verification_token
             - invalid_refresh_token
             - invalid_reset_token
             - invalid_code
@@ -2162,6 +3031,7 @@ components:
             - unauthorized
             - payload_too_large
             - not_found
+            - favorite_limit_reached
             - method_not_allowed
             - internal_error
           example: invalid_credentials

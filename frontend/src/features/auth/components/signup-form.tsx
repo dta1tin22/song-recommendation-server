@@ -1,11 +1,11 @@
-import { ArrowRight, Eye, EyeOff } from "lucide-react";
+import { ArrowRight, Eye, EyeOff, MailCheck } from "lucide-react";
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 
 import { PATHS } from "@/app/routes/paths";
 import { Button } from "@/components/ui/button";
-import { ApiError, login, register } from "@/features/auth/api";
-import { useAuth } from "@/features/auth/auth-context";
+import { ApiError, register } from "@/features/auth/api";
+import { ResendVerificationButton } from "@/features/auth/components/resend-verification-button";
 
 /** Maps a failed registration to text the user can act on. */
 function registerErrorMessage(err: unknown): string {
@@ -24,8 +24,8 @@ export function SignupForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const { signIn } = useAuth();
-  const navigate = useNavigate();
+  // Set once the account exists; the form is replaced by the "check your email" panel.
+  const [sentTo, setSentTo] = useState<string | null>(null);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -34,24 +34,37 @@ export function SignupForm() {
 
     try {
       await register({ username, email, password });
+      setPassword("");
+      setSentTo(email.trim());
     } catch (err) {
       setError(registerErrorMessage(err));
-      setSubmitting(false);
-      return;
-    }
-
-    // The account exists now. Sign in so the user does not retype credentials.
-    // A failure here must not be reported as a failed registration: retrying
-    // would only hit email_taken. Send them to the login page instead.
-    try {
-      const result = await login({ identifier: email, password });
-      signIn(result);
-      navigate(PATHS.home);
-    } catch {
-      navigate(PATHS.login);
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (sentTo) {
+    return (
+      <div className="w-full max-w-[420px] rounded-lg border border-border bg-background p-6 shadow-sm sm:p-8">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <MailCheck aria-hidden="true" className="size-10 text-primary" />
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+            Check your email
+          </h1>
+          <p role="status" className="text-sm text-muted-foreground">
+            We sent a verification link to <span className="break-all">{sentTo}</span>. Open it to
+            finish creating your account. It expires in 24 hours.
+          </p>
+        </div>
+
+        <div className="mt-6 flex flex-col gap-2">
+          <ResendVerificationButton identifier={sentTo} />
+          <Button asChild className="w-full">
+            <Link to={PATHS.login}>Go to log in</Link>
+          </Button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -158,7 +171,7 @@ export function SignupForm() {
       <div className="mt-6 border-t border-border pt-5 text-center">
         <p className="text-sm text-muted-foreground">
           Already have an account?
-          <Link className="ml-1 font-medium text-primary hover:underline" to={PATHS.login}>
+          <Link className="max-sm:-my-2 max-sm:inline-block max-sm:py-2 ml-1 font-medium text-primary hover:underline" to={PATHS.login}>
             Log in
           </Link>
         </p>

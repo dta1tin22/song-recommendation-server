@@ -405,6 +405,7 @@ func TestCallbackMapsServiceErrors(t *testing.T) {
 		want string
 	}{
 		{ErrEmailNotVerified, "email_not_verified"},
+		{ErrAccountUnverified, "account_unverified"},
 		{ErrAccountConflict, "account_conflict"},
 		{ErrAccountDisabled, "account_disabled"},
 		{ErrInvalidState, "invalid_state"},
@@ -594,6 +595,7 @@ func TestFrontendErrorCodesAreStable(t *testing.T) {
 		"google_cancelled":   true,
 		"invalid_state":      true,
 		"email_not_verified": true,
+		"account_unverified": true,
 		"account_conflict":   true,
 		"account_disabled":   true,
 		"google_failed":      true,

@@ -1,9 +1,9 @@
-import { X } from "lucide-react";
+import { Lock, X } from "lucide-react";
 import { useRef, useState, type FormEvent } from "react";
 import { Dialog } from "radix-ui";
 
 import { Button } from "@/components/ui/button";
-import { ApiError, changePassword } from "@/features/auth/api";
+import { ApiError, changePassword, setPassword } from "@/features/auth/api";
 import { useAuth } from "@/features/auth/auth-context";
 import { PasswordField } from "@/features/auth/components/password-field";
 
@@ -18,6 +18,8 @@ function errorMessage(error: unknown): string {
     switch (error.code) {
       case "invalid_credentials":
         return "Current password is incorrect.";
+      case "reauthentication_required":
+        return "For security, sign out, sign in with Google again, then set your password within 10 minutes.";
       case "account_locked":
         return "Too many failed attempts. This account is temporarily locked — try again later.";
       case "unauthorized":
@@ -29,18 +31,25 @@ function errorMessage(error: unknown): string {
     }
   }
 
-  return "Could not change the password. Please try again.";
+  return "Could not save the password. Please try again.";
 }
 
+/**
+ * Changes the password. A Google account has none yet, so changing is locked and
+ * the dialog asks for an initial password instead.
+ */
 export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialogProps) {
-  const { accessToken } = useAuth();
+  const { accessToken, user, markPasswordSet } = useAuth();
+  const isLocked = user?.has_password === false;
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
+  // Remembers which action succeeded: saving an initial password unlocks the
+  // dialog while the message is still on screen.
+  const [success, setSuccess] = useState<"set" | "changed" | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const currentRef = useRef<HTMLInputElement>(null);
+  const firstFieldRef = useRef<HTMLInputElement>(null);
 
   // Passwords are only ever held in state while the dialog is open. Closing it
   // for any reason drops every value: they are never persisted or restored.
@@ -49,7 +58,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
     setNewPassword("");
     setConfirmPassword("");
     setError(null);
-    setSuccess(false);
+    setSuccess(null);
   }
 
   function handleOpenChange(nextOpen: boolean) {
@@ -64,8 +73,8 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
     event.preventDefault();
     setError(null);
 
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      setError("Fill in all three fields.");
+    if ((!isLocked && !currentPassword) || !newPassword || !confirmPassword) {
+      setError("Fill in all the fields.");
       return;
     }
     if (newPassword.length < 8) {
@@ -88,15 +97,26 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
 
     setSubmitting(true);
     try {
-      await changePassword(accessToken, { currentPassword, newPassword });
+      if (isLocked) {
+        await setPassword(accessToken, newPassword);
+        markPasswordSet();
+      } else {
+        await changePassword(accessToken, { currentPassword, newPassword });
+      }
       // Drop the secrets as soon as they are no longer needed.
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setSuccess(true);
+      setSuccess(isLocked ? "set" : "changed");
     } catch (err) {
       // Keep what was typed while the dialog stays open so the user can fix it.
-      setError(errorMessage(err));
+      // Set elsewhere since this session was stored: unlock the change form.
+      if (err instanceof ApiError && err.code === "password_already_set") {
+        markPasswordSet();
+        setError("This account already has a password. Enter it to change it.");
+      } else {
+        setError(errorMessage(err));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -110,18 +130,22 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
           className="fixed top-1/2 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-lg border border-border bg-background p-6 shadow-lg focus:outline-none"
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            currentRef.current?.focus();
+            firstFieldRef.current?.focus();
           }}
         >
           <div className="flex items-start justify-between gap-4">
             <div>
               <Dialog.Title className="text-lg font-semibold tracking-tight text-foreground">
-                Change password
+                {isLocked || success === "set" ? "Set initial password" : "Change password"}
               </Dialog.Title>
               <Dialog.Description className="mt-1 text-sm text-muted-foreground">
-                {success
-                  ? "Your password has been updated."
-                  : "Confirm your current password, then choose a new one."}
+                {success === "set"
+                  ? "Change Password is now unlocked."
+                  : success
+                    ? "Your password has been updated."
+                    : isLocked
+                      ? "Your account has no password yet."
+                      : "Confirm your current password, then choose a new one."}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -152,6 +176,13 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
             </div>
           ) : (
             <form className="mt-6 space-y-4" onSubmit={handleSubmit}>
+              {isLocked ? (
+                <p className="flex items-start gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
+                  <Lock aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                  Change Password is locked. Set an initial password to unlock it.
+                </p>
+              ) : null}
+
               {error ? (
                 <p
                   role="alert"
@@ -161,18 +192,21 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
                 </p>
               ) : null}
 
-              <PasswordField
-                id="change-password-current"
-                label="Current password"
-                autoComplete="current-password"
-                value={currentPassword}
-                onChange={setCurrentPassword}
-                disabled={submitting}
-                inputRef={currentRef}
-              />
+              {isLocked ? null : (
+                <PasswordField
+                  id="change-password-current"
+                  label="Current password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={setCurrentPassword}
+                  disabled={submitting}
+                  inputRef={firstFieldRef}
+                />
+              )}
               <PasswordField
                 id="change-password-new"
                 label="New password"
+                inputRef={isLocked ? firstFieldRef : undefined}
                 autoComplete="new-password"
                 value={newPassword}
                 onChange={setNewPassword}
@@ -188,7 +222,8 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
               />
 
               <p className="text-xs text-muted-foreground">
-                Between 8 and 72 bytes. Reusing your current password is allowed.
+                Between 8 and 72 bytes.
+                {isLocked ? null : " Reusing your current password is allowed."}
               </p>
 
               <div className="flex justify-end gap-2 pt-1">
@@ -198,7 +233,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: ChangePasswordDialo
                   </Button>
                 </Dialog.Close>
                 <Button type="submit" disabled={submitting}>
-                  {submitting ? "Updating…" : "Update password"}
+                  {submitting ? "Saving…" : isLocked ? "Set password" : "Update password"}
                 </Button>
               </div>
             </form>

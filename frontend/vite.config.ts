@@ -24,6 +24,9 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: 5173,
+    // File events from a Windows or macOS host do not reach a Docker bind mount,
+    // so docker-compose turns polling on. Off for a local `pnpm dev`.
+    watch: { usePolling: process.env.CHOKIDAR_USEPOLLING === "true" },
     proxy: {
       "/api": {
         target: proxyTarget,

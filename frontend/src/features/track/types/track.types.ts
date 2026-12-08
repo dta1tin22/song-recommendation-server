@@ -40,6 +40,18 @@ export interface TrackMetadata {
   external_links: ExternalLink[];
 }
 
+/** One entry of `POST /api/v1/tracks/similar`. Unlike `TrackMetadata`, camelCase with a string ID. */
+export interface SimilarTrack {
+  id: string;
+  title: string;
+  artistDisplay: string;
+  score: number;
+}
+
+export interface SimilarTracksResponse {
+  tracks: SimilarTrack[];
+}
+
 export interface ApiErrorResponse {
   error: {
     code: string;

@@ -1,84 +1,118 @@
-import { useSearchParams } from "react-router";
+import { X } from "lucide-react";
+import { Link, useSearchParams } from "react-router";
 
+import { PATHS } from "@/app/routes/paths";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+import { MAX_RESULTS_PAGE, RESULTS_PER_PAGE } from "../api/results";
+import { SearchBox } from "../components/search-box";
 import { SearchResultList } from "../components/search-result-list";
-import { SeedTrackCard } from "../components/seed-track-card";
-import type { SeedTrack, SearchResult } from "../types/search.types";
-
-const SEED_TRACK: SeedTrack = {
-  title: "Alberto Balsalm",
-  artist: "Aphex Twin",
-  album: "...I Care Because You Do",
-  label: "Warp Records",
-  year: "1995",
-  country: "UK",
-  catalogRef: "WARP LP30",
-  moods: ["Melancholic", "Hypnotic", "Warm", "Introspective"],
-  genres: ["IDM", "Ambient Techno", "Downtempo"],
-};
-
-const RESULTS: SearchResult[] = [
-  { rank: "01", title: "Boards of Canada — Roygbiv", similarity: "97.4%" },
-  { rank: "02", title: "Burial — Archangel", similarity: "95.8%" },
-  { rank: "03", title: "Basic Channel — Phylyps Trak", similarity: "94.2%" },
-  { rank: "04", title: "Orbital — Halcyon and On and On", similarity: "93.7%" },
-  { rank: "05", title: "Autechre — Vletrmx21", similarity: "92.5%" },
-  { rank: "06", title: "Massive Attack — Teardrop", similarity: "91.8%" },
-  { rank: "07", title: "Four Tet — Rounds", similarity: "90.4%" },
-  { rank: "08", title: "Global Communication — 14 31", similarity: "89.6%" },
-  { rank: "09", title: "Biosphere — Poa Alpina", similarity: "88.9%" },
-  { rank: "10", title: "Portishead — Roads", similarity: "87.5%" },
-  { rank: "11", title: "The Future Sound of London — Papua New Guinea", similarity: "86.8%" },
-  { rank: "12", title: "Ulrich Schnauss — A Strangely Isolated Place", similarity: "85.9%" },
-];
+import { useSearchResults } from "../hooks/use-search-results";
+import { genreLabel } from "../lib/genre";
 
 export function SearchPage() {
-  const [searchParams] = useSearchParams();
-  const query = searchParams.get("q");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const query = searchParams.get("q")?.trim() ?? "";
+  const genre = searchParams.get("genre") ?? "";
+  const requested = Number(searchParams.get("page") ?? 1);
+  const page = Number.isInteger(requested)
+    ? Math.min(Math.max(requested, 1), MAX_RESULTS_PAGE)
+    : 1;
+  const { data, loading, failed } = useSearchResults(query, genre, page);
+
+  // Only the filters in use, so URLs stay short.
+  const filters = (q: string) => ({ ...(q && { q }), ...(genre && { genre }) });
+  const pageLink = (target: number) =>
+    `?${new URLSearchParams({ ...filters(query), page: String(target) })}`;
+  // Nothing searched yet: the box sits in the middle of the page.
+  const idle = !query && !genre;
 
   return (
-    <div className="mx-auto w-full max-w-[1120px] p-6">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-y-2 border-b border-border pb-4 font-mono text-xs text-muted-foreground">
-        <div className="flex items-center gap-2">
-          <span className="font-semibold text-foreground">QUERY</span>
-          <span className="text-border">/</span>
-          <span className="max-w-[260px] truncate">{query ?? "ARCHIVE CATALOG #WAP059"}</span>
-          <span className="text-border">/</span>
-          <span className="font-medium text-primary">COSINE DISTANCE RANKED</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <span>
-            MATCH POOL: <strong className="font-semibold text-foreground">14,289 TRACKS</strong>
-          </span>
-          <span className="text-border">|</span>
-          <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
-            CONFIDENCE: OPTIMAL
-          </span>
-        </div>
+    <div
+      className={cn(
+        "mx-auto w-full max-w-[800px] p-6",
+        idle && "flex min-h-[calc(100vh-14rem)] flex-col justify-center py-8",
+      )}
+    >
+      {idle && (
+        <>
+          <h1 className="mb-2 text-center text-2xl font-semibold tracking-tight text-foreground">
+            Archival Similarity Engine
+          </h1>
+          <p className="mx-auto mb-8 max-w-[460px] text-center text-sm text-muted-foreground">
+            Search a track or artist to find acoustically similar tracks.
+          </p>
+        </>
+      )}
+
+      <div className={cn(!idle && "mb-6")}>
+        <SearchBox
+          // Remount on navigation so back and forward restore the typed text.
+          key={JSON.stringify([query, genre])}
+          initialQuery={query}
+          genre={genre}
+          onSearch={(value) => {
+            if (value !== query) setSearchParams(filters(value));
+          }}
+        />
       </div>
 
-      <div className="flex flex-col items-start gap-6 lg:flex-row">
-        <SeedTrackCard track={SEED_TRACK} />
-        <SearchResultList results={RESULTS} />
+      {genre && (
+        <div className="mb-4 flex items-center gap-3 text-sm">
+          <span className="inline-flex items-center gap-1.5 rounded-md border border-primary/20 bg-primary/10 py-1 pr-1 pl-2.5 text-primary">
+            Genre: {genreLabel(genre)}
+            <Link
+              to={query ? `?${new URLSearchParams({ q: query })}` : PATHS.home}
+              aria-label="Remove genre filter"
+              className="rounded p-0.5 hover:bg-primary/20"
+            >
+              <X aria-hidden="true" className="size-3.5" />
+            </Link>
+          </span>
+          <Link to={PATHS.genres} className="text-muted-foreground hover:text-foreground">
+            All genres
+          </Link>
+        </div>
+      )}
+
+      <div role="status" className="text-sm text-muted-foreground">
+        {loading && <p>Searching…</p>}
+        {failed && <p className="text-destructive">Search is unavailable. Try again later.</p>}
+        {data && data.tracks.length === 0 && (
+          <p>
+            {page > 1
+              ? "No more results."
+              : query
+                ? `No tracks match “${query}”.`
+                : "No tracks in this genre."}
+          </p>
+        )}
       </div>
 
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 font-mono text-[11px] text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-4">
-          <span>
-            ARCHIVAL REVISION:{" "}
-            <strong className="font-semibold text-foreground">2024.11-RELEASE</strong>
-          </span>
-          <span>
-            INDEX TYPE:{" "}
-            <strong className="font-semibold text-foreground">
-              ACOUSTIC SPECTRAL HARMONICS
-            </strong>
-          </span>
-        </div>
-        <span>
-          KEY SIGNATURE: <strong className="font-semibold text-foreground">C MINOR</strong> •
-          TEMPO: <strong className="font-semibold text-foreground">94.2 BPM</strong>
-        </span>
-      </div>
+      {data && data.tracks.length > 0 && (
+        <SearchResultList tracks={data.tracks} firstRank={(page - 1) * RESULTS_PER_PAGE + 1} />
+      )}
+
+      {data && (page > 1 || data.hasMore) && (
+        <nav aria-label="Result pages" className="mt-4 flex items-center justify-between">
+          {page > 1 ? (
+            <Button asChild variant="ghost" size="sm">
+              <Link to={pageLink(page - 1)}>← Previous</Link>
+            </Button>
+          ) : (
+            <span />
+          )}
+          <span className="font-mono text-xs text-muted-foreground">Page {page}</span>
+          {data.hasMore ? (
+            <Button asChild variant="ghost" size="sm">
+              <Link to={pageLink(page + 1)}>Next →</Link>
+            </Button>
+          ) : (
+            <span />
+          )}
+        </nav>
+      )}
     </div>
   );
 }

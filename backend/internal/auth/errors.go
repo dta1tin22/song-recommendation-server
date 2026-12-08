@@ -22,6 +22,10 @@ var (
 	// an inactive account alike, so the API never reveals which one happened.
 	ErrInvalidCredentials = errors.New("invalid credentials")
 
+	// ErrEmailUnverified is returned by Login only after the password has been
+	// proven, so it reveals nothing to someone who does not know it.
+	ErrEmailUnverified = errors.New("email not verified")
+
 	// ErrInvalidInput is returned when a request fails field validation.
 	ErrInvalidInput = errors.New("invalid input")
 
@@ -34,6 +38,14 @@ var (
 	// or otherwise unusable refresh token. All of those causes collapse into one
 	// error so the endpoint cannot be used to probe token validity.
 	ErrInvalidRefreshToken = errors.New("invalid refresh token")
+
+	// ErrPasswordAlreadySet is returned when a first-time password is requested
+	// for an account that already has one. Changing it needs the current password.
+	ErrPasswordAlreadySet = errors.New("password already set")
+
+	// ErrReauthenticationRequired is returned when a first-time password is
+	// requested too long after the account's last sign-in.
+	ErrReauthenticationRequired = errors.New("reauthentication required")
 
 	// ErrInvalidAccessToken is returned for every reason an access token cannot be
 	// trusted: malformed, wrong algorithm, bad signature, wrong issuer, expired,

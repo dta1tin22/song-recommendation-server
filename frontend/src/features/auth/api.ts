@@ -24,7 +24,7 @@ type ErrorEnvelope = {
   error?: { code?: string; message?: string };
 };
 
-async function toApiError(response: Response): Promise<ApiError> {
+export async function toApiError(response: Response): Promise<ApiError> {
   let code = "internal_error";
   let message = "request failed";
 
@@ -115,8 +115,8 @@ export function login(input: LoginInput): Promise<LoginResult> {
 }
 
 /**
- * Creates an account. The API answers 201 with the new user but no tokens, so
- * the caller signs in afterwards with `login` to obtain a session.
+ * Creates an account. It cannot log in until the emailed link is used, so there
+ * is no session to start here.
  */
 export function register(input: RegisterInput): Promise<void> {
   return postIgnoringBody("/auth/register", {
@@ -163,6 +163,16 @@ export function resetPassword(token: string, newPassword: string): Promise<void>
   return postIgnoringBody("/auth/password/reset", { token, new_password: newPassword });
 }
 
+/** Confirms the address behind an emailed token; the password proves ownership. */
+export function verifyEmail(token: string, password: string): Promise<void> {
+  return postIgnoringBody("/auth/email/verify", { token, password });
+}
+
+/** Asks for a new verification link. Takes a username or an email. */
+export function resendVerification(identifier: string): Promise<void> {
+  return postIgnoringBody("/auth/email/resend", { username: identifier });
+}
+
 export type ChangePasswordInput = {
   currentPassword: string;
   newPassword: string;
@@ -186,4 +196,12 @@ export async function changePassword(
     },
     accessToken,
   );
+}
+
+/**
+ * Sets the first password of a Google account. The server accepts this only
+ * shortly after sign-in (`reauthentication_required` otherwise).
+ */
+export async function setPassword(accessToken: string, newPassword: string): Promise<void> {
+  await postWithAuth("/auth/password/set", { new_password: newPassword }, accessToken);
 }

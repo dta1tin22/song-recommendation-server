@@ -32,6 +32,10 @@ var testPassword = "correct horse battery"
 // state records the call so tests can assert on policy (threshold, duration,
 // reset ordering) rather than on database effects.
 type fakeUserRepository struct {
+	// recentLogin and setPasswordMaxAge drive SetInitialPassword.
+	recentLogin       bool
+	setPasswordMaxAge time.Duration
+
 	user *auth.User
 
 	getUserByIDErr   error
@@ -85,6 +89,15 @@ func (f *fakeUserRepository) RecordFailedLogin(_ context.Context, _ int64, maxAt
 func (f *fakeUserRepository) RecordSuccessfulLogin(context.Context, int64) error {
 	f.successCalls++
 	return f.recordSuccessErr
+}
+
+func (f *fakeUserRepository) SetInitialPassword(_ context.Context, _ int64, passwordHash string, maxLoginAge time.Duration) (bool, error) {
+	f.setPasswordMaxAge = maxLoginAge
+	if !f.recentLogin || f.user.PasswordHash != "" {
+		return false, nil
+	}
+	f.user.PasswordHash = passwordHash
+	return true, nil
 }
 
 func (f *fakeUserRepository) UpdatePassword(_ context.Context, userID int64, passwordHash string) error {
@@ -182,12 +195,13 @@ func newUser(t *testing.T, password string) *auth.User {
 		t.Fatalf("hash password: %v", err)
 	}
 	return &auth.User{
-		ID:           42,
-		Username:     "alice",
-		Email:        "alice@example.com",
-		PasswordHash: string(hash),
-		Role:         "user",
-		IsActive:     true,
+		ID:            42,
+		Username:      "alice",
+		Email:         "alice@example.com",
+		PasswordHash:  string(hash),
+		Role:          "user",
+		IsActive:      true,
+		EmailVerified: true,
 	}
 }
 
@@ -826,6 +840,64 @@ func TestLoginLockedTimingMatchesWrongPassword(t *testing.T) {
 	}
 }
 
+// --- set first password ---------------------------------------------------
+
+// newGoogleUser is an account without a local password.
+func newGoogleUser(t *testing.T) *auth.User {
+	t.Helper()
+	user := newUser(t, testPassword)
+	user.PasswordHash = ""
+	return user
+}
+
+func TestSetPasswordStoresFirstHash(t *testing.T) {
+	users := &fakeUserRepository{user: newGoogleUser(t), recentLogin: true}
+	svc := newService(users, newFakeRefreshRepository())
+
+	if err := svc.SetPassword(context.Background(), 42, "a brand new password"); err != nil {
+		t.Fatalf("set password: %v", err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(users.user.PasswordHash), []byte("a brand new password")); err != nil {
+		t.Fatalf("stored hash does not verify the new password: %v", err)
+	}
+	if users.setPasswordMaxAge != 10*time.Minute {
+		t.Fatalf("max login age = %v, want 10m", users.setPasswordMaxAge)
+	}
+}
+
+func TestSetPasswordRefusals(t *testing.T) {
+	inactive := newGoogleUser(t)
+	inactive.IsActive = false
+
+	tests := []struct {
+		name     string
+		user     *auth.User
+		recent   bool
+		password string
+		want     error
+	}{
+		{"already has a password", newUser(t, testPassword), true, "another password", auth.ErrPasswordAlreadySet},
+		{"sign-in too old", newGoogleUser(t), false, "another password", auth.ErrReauthenticationRequired},
+		{"weak password", newGoogleUser(t), true, "short", auth.ErrInvalidInput},
+		{"inactive account", inactive, true, "another password", auth.ErrInvalidCredentials},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			before := tt.user.PasswordHash
+			users := &fakeUserRepository{user: tt.user, recentLogin: tt.recent}
+			svc := newService(users, newFakeRefreshRepository())
+
+			if err := svc.SetPassword(context.Background(), 42, tt.password); !errors.Is(err, tt.want) {
+				t.Fatalf("error = %v, want %v", err, tt.want)
+			}
+			if users.user.PasswordHash != before {
+				t.Fatal("password hash changed on a refused request")
+			}
+		})
+	}
+}
+
 // --- change password -------------------------------------------------------
 
 func changePassword(t *testing.T, svc *auth.Service, current, next string) error {
@@ -1002,5 +1074,46 @@ func TestChangePasswordReportsRepositoryFailure(t *testing.T) {
 
 	if err := changePassword(t, svc, testPassword, "another password"); err == nil {
 		t.Fatal("an infrastructure failure must be reported")
+	}
+}
+
+func TestLoginRequiresVerifiedEmail(t *testing.T) {
+	user := newUser(t, "correct-password")
+	user.EmailVerified = false
+	tokens := newFakeRefreshRepository()
+	svc := newService(&fakeUserRepository{user: user}, tokens)
+
+	if _, err := login(t, svc, "wrong-password"); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Errorf("wrong password: error = %v, want ErrInvalidCredentials", err)
+	}
+	result, err := login(t, svc, "correct-password")
+	if !errors.Is(err, auth.ErrEmailUnverified) || result != nil {
+		t.Errorf("correct password: result = %v, error = %v, want ErrEmailUnverified", result, err)
+	}
+}
+
+type recordingSender struct {
+	emails []string
+	err    error
+}
+
+func (r *recordingSender) SendVerification(_ context.Context, _ int64, email string) error {
+	r.emails = append(r.emails, email)
+	return r.err
+}
+
+func TestRegisterSendsVerificationAndSurvivesItsFailure(t *testing.T) {
+	sender := &recordingSender{err: errors.New("mail down")}
+	svc := newService(&fakeUserRepository{}, newFakeRefreshRepository())
+	svc.SetVerificationSender(sender)
+
+	user, err := svc.Register(context.Background(), auth.RegisterInput{
+		Username: "alice", Email: " Alice@Example.com ", Password: "correct-password",
+	})
+	if err != nil || user == nil {
+		t.Fatalf("Register: user = %v, error = %v", user, err)
+	}
+	if len(sender.emails) != 1 || sender.emails[0] != "alice@example.com" {
+		t.Errorf("verification sent to %v", sender.emails)
 	}
 }
