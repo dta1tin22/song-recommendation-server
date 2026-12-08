@@ -55,21 +55,29 @@ export function SimilarTracksPanel({ trackId }: { trackId: string }) {
 
       {state.status === "ready" && state.tracks.length > 0 ? (
         <ol className="divide-y divide-border">
-          {state.tracks.map((track) => (
+          {state.tracks.map((track, index) => (
             <li key={track.id}>
               <Link
                 className="block px-5 py-3.5 font-mono transition-colors hover:bg-muted/60 focus-visible:bg-muted/60 focus-visible:outline-none"
                 to={generatePath(PATHS.track, { id: track.id })}
               >
-                <span className="block truncate text-sm font-semibold text-foreground" title={track.title}>
-                  {track.title}
-                </span>
-                <span
-                  className="block truncate text-[13px] text-muted-foreground"
-                  title={track.artistDisplay}
-                >
-                  {track.artistDisplay}
-                </span>
+                <div className="flex items-start gap-3">
+                  <div className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">#{index + 1}</div>
+                  <div className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold text-foreground" title={track.title}>
+                      {track.title}
+                    </span>
+                    <span
+                      className="block truncate text-[13px] text-muted-foreground"
+                      title={track.artistDisplay}
+                    >
+                      {track.artistDisplay}
+                    </span>
+                  </div>
+                  <div className="shrink-0 pt-0.5 text-right">
+                    <span className="block text-[10px] font-semibold text-primary">{track.score.toFixed(4)}</span>
+                  </div>
+                </div>
               </Link>
             </li>
           ))}

@@ -50,8 +50,8 @@ export function TopBar() {
             to={PATHS.home}
             className="flex items-center gap-2 font-mono text-sm font-medium tracking-tight text-foreground transition-colors hover:text-primary"
           >
-            <span>cosine.search</span>
-            <span className="font-mono text-xs text-muted-foreground">v1.0.4</span>
+            <span>DoujinGraph</span>
+            <span className="font-mono text-xs text-muted-foreground">v0.1-beta</span>
           </Link>
         </div>
 

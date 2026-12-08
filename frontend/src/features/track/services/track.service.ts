@@ -1,7 +1,6 @@
 import type {
   ApiErrorResponse,
   SimilarTrack,
-  SimilarTracksResponse,
   TrackMetadata,
 } from "../types/track.types";
 
@@ -18,6 +17,34 @@ export class TrackRequestError extends Error {
     this.code = code;
     this.status = status;
   }
+}
+
+type SimilarTrackApiItem = {
+  id: string;
+  title: string;
+  artistDisplay: string;
+  matchConfidence?: number;
+  match_confidence?: number;
+};
+
+type SimilarTracksApiResponse = {
+  tracks: SimilarTrackApiItem[];
+};
+
+function toSimilarTrack(item: SimilarTrackApiItem): SimilarTrack {
+  const score =
+    typeof item.matchConfidence === "number"
+      ? item.matchConfidence
+      : typeof item.match_confidence === "number"
+        ? item.match_confidence
+        : 0;
+
+  return {
+    id: item.id,
+    title: item.title,
+    artistDisplay: item.artistDisplay,
+    score,
+  };
 }
 
 async function toTrackRequestError(response: Response): Promise<TrackRequestError> {
@@ -85,5 +112,6 @@ export async function getSimilarTracks(
     throw await toTrackRequestError(response);
   }
 
-  return ((await response.json()) as SimilarTracksResponse).tracks;
+  const body = (await response.json()) as SimilarTracksApiResponse;
+  return body.tracks.map(toSimilarTrack);
 }
